@@ -1,10 +1,11 @@
 {
   "name": "tna-dashboard",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Merchandising TNA dashboard (Vercel + MongoDB Atlas)",
+  "description": "Merchandising TNA dashboard (Vercel + MongoDB Atlas + Claude AI assistant)",
   "engines": { "node": ">=18" },
   "dependencies": {
+    "@anthropic-ai/sdk": ">=0.136.0 <1.0.0",
     "mongodb": "^6.10.0"
   }
 }

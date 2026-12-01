@@ -89,6 +89,21 @@ Give each person their username and starting password in person, and ask them to
 
 ---
 
+## Step 7 — Turn on the AI assistant (optional)
+
+The **AI assistant** page uses Claude (by Anthropic) to check your data and answer questions. It needs its own key, and Anthropic charges per use (pay as you go).
+
+1. Go to **console.anthropic.com**, sign up, and add a payment method under **Billing** (you can buy a small prepaid credit, e.g. USD 10, and set a monthly limit).
+2. **API Keys → Create Key**, name it `tna-dashboard`, and copy it. Like the MongoDB string, this key is private: paste it only into Vercel.
+3. In Vercel: Project → **Settings → Environment Variables** → add `ANTHROPIC_API_KEY` with the key → **Save**, then **Deployments → ⋯ → Redeploy**.
+4. Optional: add `AI_DAILY_LIMIT` (for example `30`) to limit how many AI requests each user can make per day. The default is 60.
+
+**Cost guide:** "Check my data" on about 240 PO lines costs roughly USD 0.10–0.25 per run; a question costs roughly USD 0.05–0.15. Choosing a smaller selection (one style, or FF in the next 60 days) costs less.
+
+**What the AI can and cannot do:** it reads the PO lines you select and suggests fixes. It never changes anything by itself — every change needs your **Apply** click, and each applied change is written in that PO's history. Viewers can ask questions but cannot run the data check.
+
+---
+
 ## Good to know
 
 - **Re-uploading files:** the newest file wins for everything that file contains. Shipments, notes and inspection results you typed in the app are kept.

@@ -720,7 +720,7 @@ async function parsePOPdf(file){ const lines = await pdfLines(await file.arrayBu
 
 /* ================= UI: navigation ================= */
 const VIEWS = [
-  ['today','Today'],['orders','Orders'],['styles','Style wall'],['acc','Accessories'],['fabric','Fabric'],['subs','Samples & trims'],
+  ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['acc','Accessories'],['fabric','Fabric'],['subs','Samples & trims'],
   ['tests','Tests'],['ship','Inspection & shipment'],['import','Import / export'],['settings','Settings']
 ];
 let VIEW = location.hash.slice(1) || 'today';
@@ -735,7 +735,7 @@ function renderNav(){
       : `<div class="foot">${Object.keys(DB.orders).length} PO lines saved<br>Data is kept in this browser</div>`);
   if(MODE==='online') setSync(SYNC.state, SYNC.error);
 }
-function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, orders:vOrders, styles:vStyles, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
+function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
 window.addEventListener('hashchange', ()=>{ const v=location.hash.slice(1); if(v && v!==VIEW){ VIEW=v; render(); } });
 
 function alertChip(a){ if(a.level==='shipped') return '<span class="chip grey">Shipped</span>'; if(a.level==='late') return '<span class="chip red">Past FF</span>'; if(a.level==='red') return '<span class="chip red">Red</span>'; if(a.level==='amber') return '<span class="chip amber">Warning</span>'; return '<span class="chip green">OK</span>'; }
@@ -1152,6 +1152,86 @@ function exportExcel(){
   const subs=Object.values(DB.subs); if(subs.length) XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(subs.map(({id,manual,...s})=>s)),'Samples & trims');
   const tests=Object.values(DB.tests); if(tests.length) XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(tests.map(({id,manual,...s})=>s)),'Tests');
   XLSX.writeFile(wb,`TNA-dashboard-${todayISO()}.xlsx`);
+}
+
+/* ================= View: AI assistant ================= */
+let AI = {scope:'open', busy:false, check:null, ask:null, question:'', error:'', done:{}};
+const AI_FIELDS_ACC = ACC.map(x=>x.key);
+function aiRows(scope){
+  const T = todayISO();
+  return Object.values(DB.orders).filter(o=>{
+    if(scope==='all') return true;
+    if(isShipped(o)) return false;
+    if(scope==='60') return o.ff && daysBetween(T,o.ff)<=60;
+    if(scope.startsWith('style:')) return o.style===scope.slice(6);
+    return true;
+  }).map(o=>{
+    const f = fabricInfo(o); const a = alertOf(o);
+    const acc = ACC.filter(x=>o.acc?.[x.key] && o.acc[x.key].status!=='na').map(x=>`${x.key}:${o.acc[x.key].status}`).join(',');
+    const r = {id:o.id, style:o.style, desc:o.desc, po:o.po, colour:o.colour, pack:o.pack, ff:o.ff||'', units:o.units, pcsPerPack:o.pcsPerPack,
+      sizeSum:Object.values(o.sizes||{}).reduce((s,v)=>s+(+v||0),0), acc, fabric:fabricState(o)+(f&&f.pct!=null?` ${f.pct}%`:''), shipped:shippedQty(o), alert:a.level};
+    if(o.notes) r.notes = String(o.notes).slice(0,200);
+    if(o.inspection?.date) r.inspection = o.inspection.date+' '+(o.inspection.result||'');
+    if(o.ffOriginal && o.ffOriginal!==o.ff) r.ffOriginal = o.ffOriginal;
+    return r;
+  });
+}
+function vAI(){
+  if(MODE!=='online') return `<h2>AI assistant</h2><div class="card empty">The AI assistant works in the online version only (it needs the server). Open your dashboard website to use it.</div>`;
+  const styles=[...new Set(Object.values(DB.orders).map(o=>o.style))].sort();
+  const n = aiRows(AI.scope).length;
+  const C = AI.check, A = AI.ask;
+  const sev = {high:'red', medium:'amber', low:'grey'};
+  return `<h2>AI assistant</h2><p class="sub">Claude reads your PO lines and helps keep the data clean. It only suggests — nothing changes until you press Apply. Each request costs a few US cents on your Anthropic account.</p>
+  ${AI.error?`<div class="card" style="border-color:var(--red)">${esc(AI.error)}</div>`:''}
+  <div class="card"><h3>Check my data</h3>
+    <div class="row"><select class="rw" onchange="AI.scope=this.value;render()">
+      ${[['open','All open POs'],['60','FF in the next 60 days'],['all','All POs, including shipped'],...styles.map(s=>['style:'+s,'Style '+s])].map(([v,l])=>`<option value="${esc(v)}" ${AI.scope===v?'selected':''}>${esc(l)}</option>`).join('')}</select>
+      <span class="small muted">${n} PO lines</span>
+      <button class="btn primary rohide" ${AI.busy?'disabled':''} onclick="runAI('check')">${AI.busy==='check'?'Checking… (up to a minute)':'Check my data'}</button></div>
+    ${C?`<p style="margin-top:12px">${esc(C.summary)}</p>
+      ${C.issues.length?`<div class="tablewrap" style="max-height:560px"><table class="small"><thead><tr><th>Priority</th><th>PO line</th><th>Problem</th><th>What to do</th><th>Suggested fix</th><th></th></tr></thead><tbody>
+      ${C.issues.map((i,k)=>{ const o=DB.orders[i.orderId]; const canApply = o && i.suggestedValue!=='' && i.field!=='other' && aiFieldOk(i.field); const st=AI.done[k];
+        return `<tr><td><span class="chip ${sev[i.severity]||'grey'}">${esc(i.severity)}</span></td>
+        <td>${o?`<a href="javascript:openOrder('${esc(o.id)}')">${esc(o.style)} ${esc(o.po)}</a><br><span class="muted">${esc(o.colour)} ${esc(o.pack)}</span>`:'<span class="muted">several</span>'}</td>
+        <td style="white-space:normal;max-width:320px">${esc(i.problem)}</td><td style="white-space:normal;max-width:260px">${esc(i.action)}</td>
+        <td>${i.field!=='other'&&i.suggestedValue?`<b>${esc(aiFieldLabel(i.field))}</b> → ${esc(i.suggestedValue)}`:''}</td>
+        <td>${st?`<span class="chip ${st==='applied'?'green':'grey'}">${st}</span>`:`${canApply?`<button class="btn primary rohide" onclick="applyAI(${k})">Apply</button> `:''}<button class="btn rw" onclick="AI.done[${k}]='dismissed';render()">Dismiss</button>`}</td></tr>`; }).join('')}
+      </tbody></table></div>`:'<p class="muted">No problems found.</p>'}`:''}
+  </div>
+  <div class="card"><h3>Ask a question</h3>
+    <p class="small muted">For example: "Which POs shipping in January still have fabric short?", "What should I chase this week?", "Summarise EFY27BSB98 for my manager".</p>
+    <textarea class="rw" id="aiQ" style="width:100%;min-height:60px;pointer-events:auto;background:#fff" placeholder="Type your question…" oninput="AI.question=this.value">${esc(AI.question)}</textarea>
+    <p><button class="btn primary rw" ${AI.busy?'disabled':''} onclick="runAI('ask')">${AI.busy==='ask'?'Thinking…':'Ask'}</button> <span class="small muted">Uses the PO lines selected above (${n}).</span></p>
+    ${A?`<div class="card" style="background:#fafbfd">${aiText(A.answer)}
+      ${A.orderIds?.length?`<p class="small"><b>PO lines:</b> ${A.orderIds.filter(id=>DB.orders[id]).map(id=>`<a href="javascript:openOrder('${esc(id)}')">${esc(DB.orders[id].po)} ${esc(DB.orders[id].colour)}</a>`).join(' · ')}</p>`:''}</div>`:''}
+  </div>`;
+}
+function aiText(s){ return esc(s).split(/\n{2,}/).map(p=>`<p>${p.replace(/\n/g,'<br>')}</p>`).join(''); }
+function aiFieldOk(f){ return ['ff','pcsPerPack','desc','notes','delayReason','fabric.status'].includes(f) || /^acc\.[a-z]+\.status$/.test(f) && AI_FIELDS_ACC.includes(f.split('.')[1]); }
+function aiFieldLabel(f){ if(f.startsWith('acc.')) return (ACC.find(x=>x.key===f.split('.')[1])?.name||f)+' status'; return {ff:'FF date',pcsPerPack:'Pcs per pack',desc:'Description',notes:'Notes',delayReason:'Delay reason','fabric.status':'Fabric status'}[f]||f; }
+async function runAI(mode){
+  if(AI.busy) return;
+  if(mode==='ask' && !AI.question.trim()) return toast('Type a question first');
+  AI.busy=mode; AI.error=''; render();
+  try{
+    const r = await api('/api/ai', {body:{mode, question:AI.question, rows:aiRows(AI.scope)}});
+    if(mode==='check'){ AI.check={summary:r.summary, issues:r.issues||[]}; AI.done={}; } else AI.ask={answer:r.answer, orderIds:r.orderIds||[]};
+  }catch(e){ AI.error = e.message; }
+  AI.busy=false; render();
+}
+function applyAI(k){
+  const i = AI.check.issues[k]; const o = DB.orders[i.orderId]; if(!o || !aiFieldOk(i.field)) return;
+  let v = String(i.suggestedValue).trim(); const f = i.field; let old;
+  if(f==='ff'){ v = toISODate(v); if(!v) return toast('That is not a valid date'); if(o.ff && !o.ffOriginal) o.ffOriginal=o.ff; old=o.ff; o.ff=v; }
+  else if(f==='pcsPerPack'){ const n=parseInt(v,10); if(!(n>0)) return toast('Not a valid number'); old=o.pcsPerPack; o.pcsPerPack=n; o.pcs=(o.units||0)*n; }
+  else if(f==='notes'){ old=o.notes; o.notes = (o.notes?o.notes+'\n':'')+v; }
+  else if(f==='desc'||f==='delayReason'){ old=o[f]; o[f]=v; }
+  else { const st = v.toLowerCase().replace(/[^a-z]/g,''); const map={pending:'pending',notbooked:'pending',booked:'booked',inhouse:'inhouse',na:'na'}; if(!map[st]) return toast('Not a valid status');
+    if(f==='fabric.status'){ o.fabric=o.fabric||{}; old=fabricState(o); o.fabric.override=map[st]; }
+    else { const key=f.split('.')[1]; o.acc=o.acc||newAcc(); old=o.acc[key].status; o.acc[key].status=map[st]; o.acc[key].manual=true; } v=map[st]; }
+  o.history=o.history||[]; o.history.unshift({t:new Date().toISOString(), what:`${aiFieldLabel(f)}: ${old??''} → ${v} (AI suggestion, applied by ${ME?.name||'you'})`});
+  AI.done[k]='applied'; save(); render(); toast('Applied');
 }
 
 /* ================= View: Settings ================= */
