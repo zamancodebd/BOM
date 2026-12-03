@@ -8,10 +8,15 @@ const L = require('./_lib');
 module.exports = L.handler(async (req, res) => {
   const users = (await L.db()).collection('users');
 
+  // Owner reset: when OWNER_RESET_CODE is set in Vercel, the setup screen comes back and asks for that code.
+  // Creating the Owner then replaces ALL existing logins (order data is not touched). Remove the variable afterwards.
+  const resetCode = String(process.env.OWNER_RESET_CODE || '').trim();
+
   if (req.method === 'GET') {
     const me = await L.currentUser(req);
-    const needsSetup = me ? false : (await users.countDocuments()) === 0;
-    return res.status(200).json({ user: me, needsSetup });
+    const empty = (await users.countDocuments()) === 0;
+    const resetMode = !me && !empty && resetCode.length >= 6;
+    return res.status(200).json({ user: me, needsSetup: !me && (empty || resetMode), resetMode });
   }
   if (req.method !== 'POST') throw L.httpError(405, 'Method not allowed');
 
@@ -20,7 +25,17 @@ module.exports = L.handler(async (req, res) => {
   if (b.action === 'logout') { L.clearSession(res); return res.status(200).json({ ok: true }); }
 
   if (b.action === 'setup') {
-    if ((await users.countDocuments()) > 0) throw L.httpError(403, 'Setup is already done. Please log in.');
+    if ((await users.countDocuments()) > 0) {
+      if (resetCode.length < 6) throw L.httpError(403, 'Setup is already done. Please log in.');
+      const given = Buffer.from(String(b.resetCode || '').trim()), want = Buffer.from(resetCode);
+      if (given.length !== want.length || !require('crypto').timingSafeEqual(given, want)) {
+        await new Promise(r => setTimeout(r, 700));
+        throw L.httpError(403, 'The reset code is wrong. It must match OWNER_RESET_CODE in Vercel.');
+      }
+      L.checkNewPassword(b.password); L.cleanUsername(b.username);   // validate before removing anything
+      await users.deleteMany({});
+      await (await L.db()).collection('audit').insertOne({ t: new Date(), ownerReset: true, newOwner: String(b.username || '').toLowerCase() });
+    }
     const u = { _id: L.cleanUsername(b.username), name: String(b.name || '').trim() || b.username, role: 'owner',
       pass: L.hashPassword(L.checkNewPassword(b.password)), created: new Date() };
     await users.insertOne(u);

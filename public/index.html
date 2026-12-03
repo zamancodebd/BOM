@@ -226,12 +226,13 @@ async function refreshRemote(){
 window.addEventListener('beforeunload', e=>{ if(MODE==='online' && SYNC.state!=='saved'){ e.preventDefault(); e.returnValue=''; } });
 
 /* ================= Login / first-time setup ================= */
-function showLogin(needsSetup, msg=''){
+function showLogin(needsSetup, msg='', resetMode=false){
   const box = document.getElementById('login');
   box.innerHTML = `<form class="loginbox" onsubmit="doLogin(event, ${needsSetup})">
-    <h2>${needsSetup?'Create the Owner account':'TNA Dashboard'}</h2>
-    <p class="sub">${needsSetup?'First time here. This account can add other users and change everything.':'Please log in.'}</p>
+    <h2>${needsSetup?(resetMode?'Reset the Owner account':'Create the Owner account'):'TNA Dashboard'}</h2>
+    <p class="sub">${resetMode?'Owner reset is switched on in Vercel. Enter the reset code and your new login. All existing logins are replaced; your order data is kept.':needsSetup?'First time here. This account can add other users and change everything.':'Please log in.'}</p>
     ${msg?`<p class="small" style="color:var(--red)">${esc(msg)}</p>`:''}
+    ${resetMode?'<label>Reset code (OWNER_RESET_CODE in Vercel)<input name="resetCode" required autocomplete="off"></label>':''}
     ${needsSetup?'<label>Your name<input name="name" required autocomplete="name"></label>':''}
     <label>Username<input name="username" required autocomplete="username" autocapitalize="none"></label>
     <label>Password${needsSetup?' (at least 8 characters)':''}<input name="password" type="password" required autocomplete="${needsSetup?'new-password':'current-password'}"></label>
@@ -242,7 +243,7 @@ function showLogin(needsSetup, msg=''){
 async function doLogin(ev, setup){
   ev.preventDefault(); const f = new FormData(ev.target); const err = document.getElementById('loginErr'); err.textContent='Please wait…';
   try{
-    await api('/api/auth', {body:{action:setup?'setup':'login', username:f.get('username'), password:f.get('password'), name:f.get('name')}});
+    await api('/api/auth', {body:{action:setup?'setup':'login', username:f.get('username'), password:f.get('password'), name:f.get('name'), resetCode:f.get('resetCode')||''}});
     const pending = DB && SNAP ? diffDB() : null;
     if(pending && pending.n){ ME=(await api('/api/auth')).user; document.getElementById('login').style.display='none'; syncNow(); render(); return; }
     await loadRemote(); document.getElementById('login').style.display='none'; render();
@@ -254,7 +255,7 @@ async function boot(){
   if(location.protocol==='file:'){ MODE='local'; DB=load(); render(); return; }
   try{
     const r = await api('/api/auth'); MODE='online';
-    if(!r.user){ DB=blankDB(); showLogin(r.needsSetup); return; }
+    if(!r.user){ DB=blankDB(); showLogin(r.needsSetup, '', !!r.resetMode); return; }
     ME = r.user; await loadRemote(); render();
     setInterval(refreshRemote, 120000);
   }catch(e){
