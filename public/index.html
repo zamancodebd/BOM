@@ -92,6 +92,19 @@ button.danger{color:var(--red)}
 .loginbox{background:#fff;border-radius:12px;padding:26px 28px;width:min(380px,100%);display:flex;flex-direction:column;gap:12px}
 .loginbox label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .loginbox h2{margin:0}
+.sheet table{border-collapse:separate;border-spacing:0}
+.sheet td{padding:2px 4px}
+.sheet td input,.sheet td select{font-size:12px;padding:3px 5px;border:1px solid transparent;border-radius:4px;background:transparent}
+.sheet td input:hover,.sheet td select:hover{border-color:#cfd4dd;background:#fff}
+.sheet td input:focus,.sheet td select:focus{border-color:var(--accent);background:#fff;outline:none;box-shadow:0 0 0 2px rgba(43,76,126,.15)}
+.sheet td input[type=date]{width:128px}
+.sheet td.ro{font-size:12.5px;white-space:nowrap}
+.sheet .stick{position:sticky;left:22px;background:#fff;z-index:2;font-weight:600}
+.sheet th.stick{background:#fafbfc;z-index:3}
+.sheet .stick0{position:sticky;left:0;background:#fff;z-index:2;width:22px}
+.sheet th.stick0{background:#fafbfc;z-index:3}
+.sheet tbody tr:hover td{background:#f7f9fc}
+.cellsel.pending{color:var(--red);font-weight:600}.cellsel.booked{color:var(--amber);font-weight:600}.cellsel.inhouse{color:var(--green);font-weight:600}.cellsel.na{color:#9aa3b2}
 .saccgrid th.v{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;font-size:11px;padding:6px 2px;vertical-align:bottom}
 .saccgrid td.c{text-align:center;padding:4px 2px}
 .saccgrid td.c input{width:17px;height:17px;cursor:pointer}
@@ -884,8 +897,119 @@ function filterBar(){
     <button class="btn" onclick="newOrder()">+ Add PO manually</button>
   </div>`;
 }
-function vOrders(){ return `<h2>Orders</h2><p class="sub">Every PO line (PO + colour + pack). Click a row to see sizes, accessories, fabric, shipment and notes.</p>${filterBar()}<div id="list">${ordersTable()}</div>`; }
-function refreshList(){ const el=$('#list'); if(!el) return; el.innerHTML = VIEW==='acc'? accTable() : ordersTable(); }
+let OM = {mode:'sheet', groups:{basic:true, sizes:false, acc:true, fabric:true, appr:false, ship:true}};
+try{ const sv=JSON.parse(localStorage.getItem('tna-orders-view')||'null'); if(sv&&sv.groups) OM=sv; }catch(e){}
+function saveOM(){ try{ localStorage.setItem('tna-orders-view', JSON.stringify(OM)); }catch(e){} }
+function vOrders(){
+  const G=[['basic','Basic'],['sizes','Sizes'],['acc','Accessories'],['fabric','Fabric'],['appr','Approvals & inspection'],['ship','Shipment & notes']];
+  return `<h2>Orders</h2><p class="sub">Every PO line (PO + colour + pack). ${OM.mode==='sheet'?'Edit any cell directly — changes save by themselves. Press Enter to move down.':'Click a row to see sizes, accessories, fabric, shipment and notes.'}</p>${filterBar()}
+  <div class="row" style="margin-bottom:10px"><div class="tabs" style="margin:0"><button class="${OM.mode==='sheet'?'on':''}" onclick="OM.mode='sheet';saveOM();render()">Edit table</button><button class="${OM.mode==='summary'?'on':''}" onclick="OM.mode='summary';saveOM();render()">Summary</button></div>
+  ${OM.mode==='sheet'?`<span class="small muted">Columns:</span>${G.map(([k,l])=>`<label class="small" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" class="rw" style="pointer-events:auto" ${OM.groups[k]?'checked':''} onchange="OM.groups['${k}']=this.checked;saveOM();refreshList()">${l}</label>`).join(' ')}`:''}</div>
+  <div id="list">${OM.mode==='sheet'?sheetTable():ordersTable()}</div>`;
+}
+function refreshList(){ const el=$('#list'); if(!el) return; el.innerHTML = VIEW==='acc'? accTable() : (OM.mode==='sheet'? sheetTable() : ordersTable()); }
+
+/* ---------- Editable sheet ---------- */
+const ST_LABEL = {na:'N/A',pending:'Not booked',booked:'Booked',inhouse:'In-house'};
+function sheetCols(list){
+  const C=[];
+  const g=OM.groups;
+  C.push({key:'_status', label:'Status', type:'status', w:96});
+  C.push({key:'style', label:'Style', type:'ro', sticky:true});
+  C.push({key:'po', label:'PO', type:'ro'}); C.push({key:'colour', label:'Colour', type:'ro'}); C.push({key:'pack', label:'Pack', type:'ro'});
+  C.push({key:'ff', label:'FF date', type:'date'});
+  C.push({key:'_days', label:'Days', type:'calc'});
+  if(g.basic){
+    C.push({key:'desc', label:'Description', type:'text', w:200}); C.push({key:'lineCode', label:'Line code', type:'text', w:120});
+    C.push({key:'units', label:'Qty (units)', type:'num', w:80}); C.push({key:'pcsPerPack', label:'Pcs/pack', type:'num', w:60});
+    C.push({key:'fob', label:'FOB $', type:'num', w:70}); C.push({key:'poDate', label:'PO received', type:'date'});
+  }
+  if(g.sizes){
+    const keys=[...new Set(list.flatMap(({o})=>Object.keys(o.sizes||{})))].sort((a,b)=>sizeOrder(a)-sizeOrder(b));
+    keys.forEach(k=>C.push({key:'sizes.'+k, label:k, type:'size', w:58}));
+  }
+  if(g.acc){
+    ACC.filter(x=>list.some(({o})=>accStatus(o,x.key)!=='na')).forEach(x=>C.push({key:'acc.'+x.key+'.status', acc:x.key, label:x.name, type:'acc', w:104}));
+  }
+  if(g.fabric){
+    C.push({key:'fabric.override', label:'Fabric', type:'fabric', w:120});
+    C.push({key:'fabric.supplier', label:'Fabric supplier', type:'text', w:130}); C.push({key:'fabric.eta', label:'Fabric ETA', type:'date'});
+  }
+  if(g.appr){
+    C.push({key:'pp.target', label:'PP sample target', type:'date'}); C.push({key:'pp.actual', label:'PP sample actual', type:'date'});
+    C.push({key:'fileHandover.target', label:'File handover target', type:'date'}); C.push({key:'fileHandover.actual', label:'File handover actual', type:'date'});
+    C.push({key:'fileHandover.ppm', label:'PPM date', type:'date'});
+    C.push({key:'inspection.date', label:'Inspection date', type:'date'}); C.push({key:'inspection.result', label:'Inspection result', type:'text', w:130});
+  }
+  if(g.ship){
+    C.push({key:'_shipped', label:'Shipped units', type:'calc'});
+    C.push({key:'delayReason', label:'Delay reason', type:'text', w:150}); C.push({key:'notes', label:'Notes', type:'text', w:220});
+  }
+  return C;
+}
+const getPath = (o,p) => p.split('.').reduce((t,k)=>t==null?undefined:t[k], o);
+function sheetCell(o, a, c, r, ci){
+  const id=esc(o.id); const at=`data-r="${r}" data-c="${ci}"`; const v=getPath(o,c.key);
+  const on = `onchange="sheetSet('${id}','${c.key}','${c.type}',this)" onkeydown="sheetKey(event)"`;
+  switch(c.type){
+    case 'ro': return `<td class="ro${c.sticky?' stick':''}" ${c.key==='style'?`title="Open details" onclick="openOrder('${id}')" style="cursor:pointer;color:var(--blue)"`:''}>${esc(v)}</td>`;
+    case 'calc': if(c.key==='_days') return `<td class="num">${a.level==='shipped'||a.level==='cancelled'?'':daysCell(a.days)}</td>`; return `<td class="num">${fmt(shippedQty(o))||''}</td>`;
+    case 'status': return `<td>${statusSelect(o)}</td>`;
+    case 'date': return `<td><input type="date" ${at} value="${esc(v||'')}" ${on}></td>`;
+    case 'num': return `<td><input type="number" ${at} step="any" value="${v==null?'':esc(v)}" style="width:${c.w}px;text-align:right" ${on}></td>`;
+    case 'size': return `<td><input type="number" ${at} min="0" value="${v==null?'':esc(v)}" style="width:${c.w}px;text-align:right" ${on}></td>`;
+    case 'text': return `<td><input type="text" ${at} value="${esc(v||'')}" style="width:${c.w}px" ${on}></td>`;
+    case 'acc': { const sel=styleAccSel(o.style); if(sel && !sel.includes(c.acc)) return '<td class="ro muted" title="Not used for this style">—</td>';
+      const st=accStatus(o,c.acc); return `<td><select ${at} class="cellsel ${st}" ${on}>${['pending','booked','inhouse','na'].filter(x=>!(sel&&x==='na')).map(x=>`<option value="${x}" ${st===x?'selected':''}>${ST_LABEL[x]}</option>`).join('')}</select></td>`; }
+    case 'fabric': { const st=fabricState(o); const auto=!o.fabric?.override;
+      return `<td><select ${at} class="cellsel ${st}" title="${esc(fabricText(o))}" ${on}><option value="" ${auto?'selected':''}>Auto: ${ST_LABEL[fabricInfo(o)?.status||o.fabric?.status||'pending']}</option>${['pending','booked','inhouse','na'].map(x=>`<option value="${x}" ${!auto&&o.fabric.override===x?'selected':''}>${ST_LABEL[x]}</option>`).join('')}</select></td>`; }
+  }
+  return '<td></td>';
+}
+function sheetTable(){
+  const list=filteredOrders(); if(!list.length) return '<div class="card empty">No PO lines match.</div>';
+  const C=sheetCols(list); const tot=list.reduce((s,{o})=>s+(o.pcs||0),0);
+  return `<p class="small muted">${list.length} lines · ${fmt(tot)} pcs${list.length>300?' · tip: filter by style or month to make the table faster':''}</p>
+  <div class="tablewrap sheet"><table><thead><tr><th class="stick0"></th>${C.map(c=>`<th class="${c.sticky?'stick':''}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>
+  ${list.map(({o,a},r)=>`<tr data-id="${esc(o.id)}"><td class="stick0"><span class="dot ${a.level}" title="${esc(a.reasons.join(' · '))}"></span></td>${C.map((c,ci)=>sheetCell(o,a,c,r,ci)).join('')}</tr>`).join('')}
+  </tbody></table></div>`;
+}
+function sheetSet(id, key, type, el){
+  const o=DB.orders[id]; if(!o) return;
+  let val = el.value;
+  if(type==='num'||type==='size'){ val = val===''? null : Number(val); if(val!==null && !isFinite(val)) return toast('Not a number'); }
+  if(type==='date'){ val = val ? toISODate(val) : ''; }
+  if(type==='text') val = String(val).slice(0,500);
+  let old;
+  if(type==='acc'){
+    const k=key.split('.')[1]; o.acc=o.acc||newAcc(); o.acc[k]=o.acc[k]||{status:'na'}; old=accStatus(o,k); o.acc[k].status=val; o.acc[k].manual=true;
+    if(val==='inhouse'&&!o.acc[k].inDate) o.acc[k].inDate=todayISO(); if(val==='booked'&&!o.acc[k].date) o.acc[k].date=todayISO();
+  } else if(type==='fabric'){ o.fabric=o.fabric||{}; old=o.fabric.override||'auto'; if(val) o.fabric.override=val; else delete o.fabric.override; }
+  else {
+    const parts=key.split('.'); let t=o; for(let i=0;i<parts.length-1;i++){ t[parts[i]]=t[parts[i]]??{}; t=t[parts[i]]; }
+    old=t[parts.at(-1)];
+    if(type==='size' && val===null){ delete t[parts.at(-1)]; } else t[parts.at(-1)]=val;
+    if(key==='ff' && old && old!==val && !o.ffOriginal) o.ffOriginal=old;
+    if(type==='size'){ o.units=Object.values(o.sizes||{}).reduce((s2,v)=>s2+(+v||0),0); o.pcs=o.units*(o.pcsPerPack||1); }
+    if(key==='units'||key==='pcsPerPack'){ o.pcs=(o.units||0)*(o.pcsPerPack||1); }
+  }
+  if(String(old??'')===String(val??'')) return;
+  const label = (sheetCols([{o}]).find(c=>c.key===key)||{}).label || key;
+  o.history=o.history||[]; o.history.unshift({t:new Date().toISOString(), what:`${label}: ${old??''} → ${val??''} (table)`});
+  save();
+  // refresh this row's alert dot and dependent cells without losing the cursor position
+  const tr=el.closest('tr'); const a=alertOf(o); const dot=tr&&tr.querySelector('.dot'); if(dot){ dot.className='dot '+a.level; dot.title=a.reasons.join(' · '); }
+  if(el.classList.contains('cellsel')) el.className='cellsel '+(type==='fabric'?fabricState(o):accStatus(o,key.split('.')[1]));
+  if(type==='size'){ const u=tr.querySelector('input[data-c]'); const C=sheetCols(filteredOrders()); const ui=C.findIndex(c=>c.key==='units'); const inp=ui>=0&&tr.querySelector(`[data-c="${ui}"]`); if(inp) inp.value=o.units; }
+  renderNav();
+}
+function sheetKey(e){
+  if(e.key!=='Enter' && e.key!=='ArrowDown' && e.key!=='ArrowUp') return;
+  if(e.target.tagName==='SELECT' && e.key!=='Enter') return;
+  e.preventDefault(); e.target.dispatchEvent(new Event('change'));
+  const r=+e.target.dataset.r + (e.key==='ArrowUp'?-1:1), c=e.target.dataset.c;
+  const next=document.querySelector(`#list [data-r="${r}"][data-c="${c}"]`); if(next){ next.focus(); if(next.select) try{ next.select(); }catch(x){} }
+}
 function ordersTable(){
   const list=filteredOrders(); if(!list.length) return '<div class="card empty">No PO lines match.</div>';
   const tot = list.reduce((s,{o})=>s+(o.pcs||0),0);
