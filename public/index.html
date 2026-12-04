@@ -89,6 +89,9 @@ button.danger{color:var(--red)}
 .loginbox{background:#fff;border-radius:12px;padding:26px 28px;width:min(380px,100%);display:flex;flex-direction:column;gap:12px}
 .loginbox label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .loginbox h2{margin:0}
+.loginbox .pwrow{display:flex;gap:6px}.loginbox .pwrow input{flex:1;min-width:0}
+.loginbox .pweye{border:1px solid #cfd4dd;background:#fff;border-radius:6px;cursor:pointer;padding:0 10px;font-size:16px}
+.loginbox input{font-size:16px;padding:9px 10px}
 body.ro main input:not(.rw), body.ro main select, body.ro main textarea, body.ro .drawer input, body.ro .drawer select, body.ro .drawer textarea{pointer-events:none;background:#f5f6f8;border-color:#e3e6ec}
 body.ro main .chip, body.ro main button.btn:not(.rw), body.ro .drawer button.danger, body.ro .drawer button.primary{pointer-events:none}
 body.ro main button.btn:not(.rw){opacity:.45}
@@ -233,12 +236,15 @@ function showLogin(needsSetup, msg='', resetMode=false){
     <p class="sub">${resetMode?'Owner reset is switched on in Vercel. Enter the reset code and your new login. All existing logins are replaced; your order data is kept.':needsSetup?'First time here. This account can add other users and change everything.':'Please log in.'}</p>
     ${msg?`<p class="small" style="color:var(--red)">${esc(msg)}</p>`:''}
     ${resetMode?'<label>Reset code (OWNER_RESET_CODE in Vercel)<input name="resetCode" required autocomplete="off"></label>':''}
-    ${needsSetup?'<label>Your name<input name="name" required autocomplete="name"></label>':''}
-    <label>Username<input name="username" required autocomplete="username" autocapitalize="none"></label>
-    <label>Password${needsSetup?' (at least 8 characters)':''}<input name="password" type="password" required autocomplete="${needsSetup?'new-password':'current-password'}"></label>
+    ${needsSetup?'<label>Your name<input name="name" required autocomplete="name" placeholder="e.g. Lelin"></label>':''}
+    <label>Username${needsSetup?' (short, no spaces — you log in with this)':''}<input name="username" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${needsSetup?'e.g. lelin':'username or your name'}"></label>
+    <label>Password${needsSetup?' (at least 8 characters)':''}<span class="pwrow"><input name="password" id="pwField" type="password" required autocomplete="${needsSetup?'new-password':'current-password'}"><button type="button" class="pweye" title="Show / hide password" onclick="const p=document.getElementById('pwField');p.type=p.type==='password'?'text':'password';this.textContent=p.type==='password'?'👁':'🙈'">👁</button></span></label>
     <button class="btn primary" type="submit">${needsSetup?'Create account':'Log in'}</button>
-    <p class="small muted" id="loginErr"></p></form>`;
+    <p class="small muted" id="loginErr"></p>
+    ${resetMode?'<p class="small"><a href="javascript:showLogin(false)">I already have a login → Log in</a></p>':''}
+    ${!needsSetup?'<p class="small muted">You stay logged in on this device for 30 days. Let your browser save the password when it asks.<br>Forgot your password? Ask an Owner to reset it (Settings → Users).</p>':''}</form>`;
   box.style.display='flex';
+  const first = box.querySelector('input'); if(first) setTimeout(()=>first.focus(), 50);
 }
 async function doLogin(ev, setup){
   ev.preventDefault(); const f = new FormData(ev.target); const err = document.getElementById('loginErr'); err.textContent='Please wait…';

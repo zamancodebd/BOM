@@ -19,17 +19,24 @@ function db() {
     .catch(err => { global._tnaMongo = null; throw httpError(500, 'Could not connect to MongoDB: ' + err.message); });
 }
 
-function secret() {
+// Session signing key: SESSION_SECRET from Vercel when set (16+ characters). Otherwise the app makes its own
+// random key once and keeps it in MongoDB (collection "config"), so login works without that setting.
+async function secret() {
   const s = process.env.SESSION_SECRET;
-  if (!s || s.length < 16) throw httpError(500, 'SESSION_SECRET is missing or shorter than 16 characters. Add it in Vercel → Settings → Environment Variables, then redeploy.');
-  return s;
+  if (s && s.length >= 16) return s;
+  if (global._tnaSecret) return global._tnaSecret;
+  const col = (await db()).collection('config');
+  await col.updateOne({ _id: 'sessionSecret' }, { $setOnInsert: { value: crypto.randomBytes(48).toString('base64url'), created: new Date() } }, { upsert: true });
+  const doc = await col.findOne({ _id: 'sessionSecret' });
+  global._tnaSecret = doc.value;
+  return doc.value;
 }
-function mac(body) { return crypto.createHmac('sha256', secret()).update(body).digest('base64url'); }
-function sign(payload) { const body = Buffer.from(JSON.stringify(payload)).toString('base64url'); return body + '.' + mac(body); }
-function verify(token) {
+async function mac(body) { return crypto.createHmac('sha256', await secret()).update(body).digest('base64url'); }
+async function sign(payload) { const body = Buffer.from(JSON.stringify(payload)).toString('base64url'); return body + '.' + await mac(body); }
+async function verify(token) {
   if (!token || token.indexOf('.') < 0) return null;
   const [body, m] = token.split('.');
-  const expected = mac(body);
+  const expected = await mac(body);
   if (!m || m.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(m), Buffer.from(expected))) return null;
   try { const p = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); return p.exp > Date.now() ? p : null; } catch (e) { return null; }
 }
@@ -38,14 +45,14 @@ function readCookie(req) {
   const m = h.match(new RegExp('(?:^|;\\s*)' + COOKIE + '=([^;]+)'));
   return m ? decodeURIComponent(m[1]) : null;
 }
-function setSession(res, user) {
-  const token = sign({ u: user.username, exp: Date.now() + SESSION_DAYS * 864e5 });
+async function setSession(res, user) {
+  const token = await sign({ u: user.username, exp: Date.now() + SESSION_DAYS * 864e5 });
   res.setHeader('Set-Cookie', `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}`);
 }
 function clearSession(res) { res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`); }
 
 async function currentUser(req) {
-  const p = verify(readCookie(req));
+  const p = await verify(readCookie(req));
   if (!p) return null;
   const u = await (await db()).collection('users').findOne({ _id: p.u });
   if (!u || u.disabled) return null;
