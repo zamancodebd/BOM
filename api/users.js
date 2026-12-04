@@ -20,8 +20,15 @@ module.exports = L.handler(async (req, res) => {
   if (b.action === 'create') {
     const username = L.cleanUsername(b.username);
     if (await users.findOne({ _id: username })) throw L.httpError(400, 'That username already exists');
-    await users.insertOne({ _id: username, name: String(b.name || '').trim() || username, role: role(b.role || 'viewer'),
-      pass: L.hashPassword(L.checkNewPassword(b.password)), created: new Date(), createdBy: me.username });
+    const email = L.cleanEmail(b.email, false);
+    await L.checkEmailFree(users, email, '');
+    // With an email the password is optional: the person can log in with an emailed link.
+    if (!b.password && !email) throw L.httpError(400, 'Give either a starting password or an email address (for login links)');
+    const pass = b.password ? L.checkNewPassword(b.password) : require('crypto').randomBytes(24).toString('base64url');
+    const doc = { _id: username, name: String(b.name || '').trim() || username, role: role(b.role || 'viewer'),
+      pass: L.hashPassword(pass), created: new Date(), createdBy: me.username };
+    if (email) doc.email = email;
+    await users.insertOne(doc);
     return res.status(200).json({ ok: true });
   }
 
@@ -35,8 +42,10 @@ module.exports = L.handler(async (req, res) => {
     if (b.role != null) set.role = role(b.role);
     if (b.disabled != null) set.disabled = !!b.disabled;
     if (b.password) set.pass = L.hashPassword(L.checkNewPassword(b.password));
+    let unset = null;
+    if (b.email != null) { const email = L.cleanEmail(b.email, false); await L.checkEmailFree(users, email, username); if (email) set.email = email; else unset = { email: '' }; }
     if (username === me.username && (set.role && set.role !== 'owner' || set.disabled)) throw L.httpError(400, 'You cannot remove your own Owner access');
-    await users.updateOne({ _id: username }, { $set: set });
+    await users.updateOne({ _id: username }, unset ? { $set: set, $unset: unset } : { $set: set });
     return res.status(200).json({ ok: true });
   }
 

@@ -89,6 +89,19 @@ Give each person their username and starting password in person, and ask them to
 
 ---
 
+## Step 6b — Log in with an email link (optional)
+
+The login screen has **"Email me a login link"**: type your email, click the link in your inbox, and you are logged in for 30 days — no password needed. It uses **Resend** to send the emails (free up to 3,000 a month).
+
+1. Go to **resend.com** and sign up **with the email address you will log in with**.
+2. **API Keys → Create API Key** (permission: *Sending access*). Copy it — it starts with `re_`. Keep it private.
+3. In Vercel → **Settings → Environment Variables** add `RESEND_API_KEY` = that key → **Save** → **Deployments → ⋯ → Redeploy**.
+4. In the dashboard: **Settings → My email**, save your email address. Owners can add an email for each user under **Settings → Users**.
+
+**Important — who can receive the emails:** until you verify a domain in Resend, it only delivers to *your own* Resend sign-up email. That is enough for you alone. To send login links to your manager or team, verify a domain you own in Resend (**Domains → Add Domain**, then add the DNS records it shows), and add `MAIL_FROM` in Vercel, e.g. `TNA Dashboard <login@yourcompany.com>`.
+
+Optional: `APP_URL` = `https://bom-orpin.vercel.app` makes sure the links always point to that address.
+
 ## Step 7 — Turn on the AI assistant (optional)
 
 The **AI assistant** page uses Claude (by Anthropic) to check your data and answer questions. It needs its own key, and Anthropic charges per use (pay as you go).

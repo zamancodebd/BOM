@@ -92,6 +92,7 @@ button.danger{color:var(--red)}
 .loginbox{background:#fff;border-radius:12px;padding:26px 28px;width:min(380px,100%);display:flex;flex-direction:column;gap:12px}
 .loginbox label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .loginbox h2{margin:0}
+.orline{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}.orline::before,.orline::after{content:'';flex:1;border-top:1px solid var(--line)}
 .tk{display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
 .tk input{width:18px;height:18px;cursor:pointer}
 .tkdate{font-size:12px;padding:3px 4px}
@@ -243,20 +244,39 @@ function showLogin(needsSetup, msg='', resetMode=false){
     <p class="sub">${resetMode?'Owner reset is switched on in Vercel. Enter the reset code and your new login. All existing logins are replaced; your order data is kept.':needsSetup?'First time here. This account can add other users and change everything.':'Please log in.'}</p>
     ${msg?`<p class="small" style="color:var(--red)">${esc(msg)}</p>`:''}
     ${resetMode?'<label>Reset code (OWNER_RESET_CODE in Vercel)<input name="resetCode" required autocomplete="off"></label>':''}
-    ${needsSetup?'<label>Your name<input name="name" required autocomplete="name" placeholder="e.g. Lelin"></label>':''}
+    ${needsSetup?'<label>Your name<input name="name" required autocomplete="name" placeholder="e.g. Lelin"></label><label>Email (for login links — optional)<input name="email" type="email" autocomplete="email" placeholder="you@example.com"></label>':''}
     <label>Username${needsSetup?' (short, no spaces — you log in with this)':''}<input name="username" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${needsSetup?'e.g. lelin':'username or your name'}"></label>
     <label>Password${needsSetup?' (at least 8 characters)':''}<span class="pwrow"><input name="password" id="pwField" type="password" required autocomplete="${needsSetup?'new-password':'current-password'}"><button type="button" class="pweye" title="Show / hide password" onclick="const p=document.getElementById('pwField');p.type=p.type==='password'?'text':'password';this.textContent=p.type==='password'?'👁':'🙈'">👁</button></span></label>
     <button class="btn primary" type="submit">${needsSetup?'Create account':'Log in'}</button>
     <p class="small muted" id="loginErr"></p>
     ${resetMode?'<p class="small"><a href="javascript:showLogin(false)">I already have a login → Log in</a></p>':''}
-    ${!needsSetup?'<p class="small muted">You stay logged in on this device for 30 days. Let your browser save the password when it asks.<br>Forgot your password? Ask an Owner to reset it (Settings → Users).</p>':''}</form>`;
+    ${!needsSetup?'<div class="orline"><span>or</span></div><button type="button" class="btn" onclick="showMagic()">✉ Email me a login link</button><p class="small muted">You stay logged in on this device for 30 days.<br>Forgot your password? Use the email link, or ask an Owner (Settings → Users).</p>':''}</form>`;
   box.style.display='flex';
   const first = box.querySelector('input'); if(first) setTimeout(()=>first.focus(), 50);
+}
+function showMagic(msg=''){
+  const box = document.getElementById('login');
+  box.innerHTML = `<form class="loginbox" onsubmit="sendMagic(event)">
+    <h2>Log in with email</h2>
+    <p class="sub">Enter the email address on your account. We send you a link — click it and you are logged in for 30 days.</p>
+    ${msg?`<p class="small" style="color:var(--red)">${esc(msg)}</p>`:''}
+    <label>Email<input name="email" type="email" required autocomplete="email" placeholder="you@example.com"></label>
+    <button class="btn primary" type="submit">Send me a login link</button>
+    <p class="small muted" id="loginErr"></p>
+    <p class="small"><a href="javascript:showLogin(false)">← Log in with username and password</a></p></form>`;
+  box.style.display='flex';
+  setTimeout(()=>box.querySelector('input').focus(), 50);
+}
+async function sendMagic(ev){
+  ev.preventDefault(); const f = new FormData(ev.target); const err = document.getElementById('loginErr'); const btn = ev.target.querySelector('button[type=submit]');
+  err.style.color=''; err.textContent='Sending…'; btn.disabled=true;
+  try{ const r = await api('/api/auth', {body:{action:'magic', email:f.get('email')}}); err.style.color='var(--green)'; err.textContent = r.message; }
+  catch(e){ err.style.color='var(--red)'; err.textContent = e.message; btn.disabled=false; }
 }
 async function doLogin(ev, setup){
   ev.preventDefault(); const f = new FormData(ev.target); const err = document.getElementById('loginErr'); err.textContent='Please wait…';
   try{
-    await api('/api/auth', {body:{action:setup?'setup':'login', username:f.get('username'), password:f.get('password'), name:f.get('name'), resetCode:f.get('resetCode')||''}});
+    await api('/api/auth', {body:{action:setup?'setup':'login', username:f.get('username'), password:f.get('password'), name:f.get('name'), email:f.get('email')||'', resetCode:f.get('resetCode')||''}});
     const pending = DB && SNAP ? diffDB() : null;
     if(pending && pending.n){ ME=(await api('/api/auth')).user; document.getElementById('login').style.display='none'; syncNow(); render(); return; }
     await loadRemote(); document.getElementById('login').style.display='none'; render();
@@ -267,6 +287,12 @@ async function logout(){ if(SYNC.state!=='saved' && !confirm('Some changes are n
 async function boot(){
   if(location.protocol==='file:'){ MODE='local'; DB=load(); render(); return; }
   try{
+    const tok = new URLSearchParams(location.search).get('login');
+    if(tok){
+      history.replaceState(null, '', location.pathname + location.hash);
+      try{ await api('/api/auth', {body:{action:'magicLogin', token:tok}}); }
+      catch(e){ if(e.status===401){ MODE='online'; DB=blankDB(); showMagic(e.message); return; } throw e; }
+    }
     const r = await api('/api/auth'); MODE='online';
     if(!r.user){ DB=blankDB(); showLogin(r.needsSetup, '', !!r.resetMode); return; }
     ME = r.user; await loadRemote(); render();
@@ -1427,15 +1453,24 @@ function vSettings(){
     <input type="password" class="rw" id="pwOld" placeholder="Current password" autocomplete="current-password">
     <input type="password" class="rw" id="pwNew" placeholder="New password (8+ characters)" autocomplete="new-password">
     <button class="btn rw" onclick="changePw()">Change password</button></div></div>
+  <div class="card"><h3>My email (for login links)</h3><div class="row">
+    <input type="email" class="rw" id="myEmail" value="${esc(ME?.email||'')}" placeholder="you@example.com" autocomplete="email" style="min-width:260px">
+    <button class="btn rw" onclick="saveMyEmail()">Save email</button></div>
+    <p class="small muted">With an email saved you can choose "Email me a login link" on the login screen instead of typing a password.</p></div>
   ${ME?.role==='owner'?`<div class="card"><h3>Users</h3><p class="small muted">Owner: everything, including users. Editor: can change orders and import files. Viewer: can look only, and does not see FOB prices.</p>
     <div id="userList" class="small">Loading…</div>
     <h3 style="margin-top:14px">Add a user</h3><div class="row">
       <input id="nuName" placeholder="Name (e.g. Rahim)"><input id="nuUser" placeholder="Username (e.g. rahim)" autocapitalize="none">
       <select id="nuRole"><option value="viewer">Viewer</option><option value="editor">Editor</option><option value="owner">Owner</option></select>
-      <input id="nuPass" type="password" placeholder="Starting password (8+)" autocomplete="new-password">
+      <input id="nuEmail" type="email" placeholder="Email (for login links)">
+      <input id="nuPass" type="password" placeholder="Starting password (8+, optional with email)" autocomplete="new-password">
       <button class="btn primary" onclick="addUser()">Add user</button></div>
-    <p class="small muted">Give the person their username and starting password in person, and ask them to change it under Settings.</p></div>`:''}`:''}
+    <p class="small muted">With an email, the person can simply use "Email me a login link" — no password needed. Otherwise give them the username and starting password in person.</p></div>`:''}`:''}
   ${MODE==='local'||ME?.role==='owner'?`<div class="card"><h3>Danger zone</h3><button class="btn danger" onclick="if(confirm('Delete ALL order, sample, test and fabric data${MODE==='online'?' for every user':' in this browser'}? Download a backup first.')){DB=blankDB();save();go('today')}">Delete all data</button></div>`:''}`;
+}
+async function saveMyEmail(){
+  try{ const r = await api('/api/auth',{body:{action:'email', email:$('#myEmail').value}}); ME.email = r.email; toast(r.email?'Email saved':'Email removed'); }
+  catch(e){ alert(e.message); }
 }
 async function changePw(){
   try{ await api('/api/auth',{body:{action:'password', old:$('#pwOld').value, password:$('#pwNew').value}}); $('#pwOld').value=$('#pwNew').value=''; toast('Password changed'); }
@@ -1444,8 +1479,9 @@ async function changePw(){
 async function loadUsers(){
   const el=$('#userList'); if(!el) return;
   try{ const {users} = await api('/api/users');
-    el.innerHTML = `<table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Last login</th><th></th></tr></thead><tbody>${users.map(u=>`<tr>
+    el.innerHTML = `<table><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Last login</th><th></th></tr></thead><tbody>${users.map(u=>`<tr>
       <td>${esc(u.name)}${u.disabled?' <span class="chip grey">disabled</span>':''}</td><td>${esc(u.username)}</td>
+      <td><input type="email" value="${esc(u.email||'')}" placeholder="add email" style="min-width:180px" onchange="userAct('update','${esc(u.username)}',{email:this.value})"></td>
       <td><select onchange="userAct('update','${esc(u.username)}',{role:this.value})" ${u.username===ME.username?'disabled':''}>${['owner','editor','viewer'].map(r=>`<option ${u.role===r?'selected':''}>${r}</option>`).join('')}</select></td>
       <td>${u.lastLogin?new Date(u.lastLogin).toLocaleString('en-GB'):'never'}</td>
       <td>${u.username===ME.username?'<span class="muted">you</span>':`<button class="btn" onclick="const p=prompt('New password for ${esc(u.username)} (8+ characters)');if(p)userAct('update','${esc(u.username)}',{password:p})">Reset password</button>
@@ -1455,8 +1491,8 @@ async function loadUsers(){
 }
 async function userAct(action, username, extra={}){ try{ await api('/api/users',{body:{action, username, ...extra}}); toast('Saved'); loadUsers(); }catch(e){ alert(e.message); loadUsers(); } }
 async function addUser(){
-  try{ await api('/api/users',{body:{action:'create', name:$('#nuName').value, username:$('#nuUser').value, role:$('#nuRole').value, password:$('#nuPass').value}});
-    ['#nuName','#nuUser','#nuPass'].forEach(s=>$(s).value=''); toast('User added'); loadUsers(); }
+  try{ await api('/api/users',{body:{action:'create', name:$('#nuName').value, username:$('#nuUser').value, role:$('#nuRole').value, email:$('#nuEmail').value, password:$('#nuPass').value}});
+    ['#nuName','#nuUser','#nuEmail','#nuPass'].forEach(s=>$(s).value=''); toast('User added'); loadUsers(); }
   catch(e){ alert(e.message); }
 }
 

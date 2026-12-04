@@ -64,7 +64,40 @@ async function requireUser(req, roles) {
   if (roles && !roles.includes(me.role)) throw httpError(403, 'Your role (' + me.role + ') cannot do this');
   return me;
 }
-function publicUser(u) { return { username: u._id, name: u.name || u._id, role: u.role, disabled: !!u.disabled, lastLogin: u.lastLogin || null }; }
+function publicUser(u) { return { username: u._id, name: u.name || u._id, role: u.role, email: u.email || '', disabled: !!u.disabled, lastLogin: u.lastLogin || null }; }
+
+// ---- Email (login links) via Resend: https://resend.com — needs RESEND_API_KEY in Vercel ----
+function cleanEmail(e, required) {
+  const s = String(e || '').trim().toLowerCase();
+  if (!s) { if (required) throw httpError(400, 'Enter an email address'); return ''; }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s) || s.length > 200) throw httpError(400, 'That email address does not look right');
+  return s;
+}
+async function checkEmailFree(users, email, exceptUsername) {
+  if (!email) return;
+  const other = await users.findOne({ email, _id: { $ne: exceptUsername || '' } });
+  if (other) throw httpError(400, 'Another user already has that email address');
+}
+function appUrl(req) {
+  if (process.env.APP_URL) return String(process.env.APP_URL).replace(/\/+$/, '');
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  if (!/^[a-z0-9.-]+(:\d+)?$/i.test(host)) throw httpError(500, 'Cannot work out the website address. Set APP_URL in Vercel (e.g. https://bom-orpin.vercel.app).');
+  return 'https://' + host;
+}
+async function sendEmail({ to, subject, html, text }) {
+  const key = process.env.RESEND_API_KEY;
+  if (!key) throw httpError(500, 'Email login is not set up yet: add RESEND_API_KEY in Vercel → Settings → Environment Variables, then redeploy.');
+  const from = process.env.MAIL_FROM || 'TNA Dashboard <onboarding@resend.dev>';
+  const r = await fetch('https://api.resend.com/emails', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, to: [to], subject, html, text }),
+  });
+  if (!r.ok) {
+    let msg = ''; try { msg = (await r.json()).message || ''; } catch (e) {}
+    console.error('Resend error', r.status, msg);
+    throw httpError(502, 'The email could not be sent' + (msg ? ': ' + msg : '') + '. Check RESEND_API_KEY and MAIL_FROM in Vercel.');
+  }
+}
 
 function hashPassword(pw) { const salt = crypto.randomBytes(16).toString('hex'); return salt + ':' + crypto.scryptSync(String(pw), salt, 64).toString('hex'); }
 function checkPassword(pw, stored) {
@@ -96,4 +129,5 @@ function handler(fn) {
 }
 
 module.exports = { COOKIE, KINDS, BLOBS, ROLES, httpError, db, setSession, clearSession, currentUser, requireUser, publicUser,
-  hashPassword, checkPassword, cleanUsername, checkNewPassword, body, handler };
+  hashPassword, checkPassword, cleanUsername, checkNewPassword, body, handler,
+  cleanEmail, checkEmailFree, appUrl, sendEmail };

@@ -35,6 +35,7 @@ module.exports = L.handler(async (req, res) => {
   if (b.action === 'setup') {
     const username = L.cleanUsername(b.username);
     const password = L.checkNewPassword(b.password);      // validate before removing anything
+    const email = L.cleanEmail(b.email, false);
     if ((await users.countDocuments()) > 0) {
       if (resetCode.length < 6 || await resetUsed()) throw L.httpError(403, 'Setup is already done. Please log in.');
       const given = Buffer.from(String(b.resetCode || '').trim()), want = Buffer.from(resetCode);
@@ -47,9 +48,58 @@ module.exports = L.handler(async (req, res) => {
       await d.collection('audit').insertOne({ t: new Date(), ownerReset: true, newOwner: username });
     }
     const u = { _id: username, name: String(b.name || '').trim() || username, role: 'owner', pass: L.hashPassword(password), created: new Date() };
+    if (email) u.email = email;
     await users.insertOne(u);
     await L.setSession(res, { username: u._id });
     return res.status(200).json({ user: L.publicUser(u) });
+  }
+
+  // ---- Email login link ("magic link") ----
+  if (b.action === 'magic') {
+    const email = L.cleanEmail(b.email, true);
+    const links = d.collection('loginLinks');
+    const recent = await links.countDocuments({ email, created: { $gt: new Date(Date.now() - 3600e3) } });
+    const u = await users.findOne({ email });
+    // Same answer whether or not the email is known, so the form cannot be used to find out who has an account.
+    const reply = { ok: true, message: 'If that email belongs to a user, a login link is on its way. Check your inbox (and spam). The link works once, for 15 minutes.' };
+    if (!u || u.disabled || recent >= 5) { await pause(); return res.status(200).json(reply); }
+    const token = crypto.randomBytes(32).toString('base64url');
+    await links.insertOne({ _id: sha(token), email, user: u._id, created: new Date(), expires: new Date(Date.now() + 15 * 60e3), used: false });
+    const link = `${L.appUrl(req)}/?login=${token}`;
+    const name = u.name || u._id;
+    await L.sendEmail({
+      to: email,
+      subject: 'Your TNA Dashboard login link',
+      text: `Hi ${name},\n\nOpen this link to log in to the TNA Dashboard:\n${link}\n\nIt works once and expires in 15 minutes. If you did not ask for it, ignore this email.`,
+      html: `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:15px;color:#1d2330">
+        <p>Hi ${name.replace(/[<>&"]/g, '')},</p><p>Click the button to log in to the <b>TNA Dashboard</b>.</p>
+        <p><a href="${link}" style="display:inline-block;background:#2b4c7e;color:#fff;padding:11px 20px;border-radius:6px;text-decoration:none">Log in</a></p>
+        <p style="color:#6b7385;font-size:13px">The link works once and expires in 15 minutes. If you did not ask for it, you can ignore this email.</p></div>`,
+    });
+    return res.status(200).json(reply);
+  }
+
+  if (b.action === 'magicLogin') {
+    const token = String(b.token || '');
+    const links = d.collection('loginLinks');
+    const rec = token.length > 20 ? await links.findOneAndUpdate(
+      { _id: sha(token), used: false, expires: { $gt: new Date() } },
+      { $set: { used: true, usedAt: new Date() } }, { returnDocument: 'before' }) : null;
+    const row = rec && (rec.value !== undefined ? rec.value : rec);
+    if (!row) { await pause(); throw L.httpError(401, 'This login link has expired or was already used. Ask for a new one.'); }
+    const u = await users.findOne({ _id: row.user });
+    if (!u || u.disabled) throw L.httpError(401, 'This login is switched off. Ask an Owner to enable it.');
+    await users.updateOne({ _id: u._id }, { $set: { lastLogin: new Date() } });
+    await L.setSession(res, { username: u._id });
+    return res.status(200).json({ user: L.publicUser(u) });
+  }
+
+  if (b.action === 'email') {
+    const me = await L.requireUser(req);
+    const email = L.cleanEmail(b.email, false);
+    await L.checkEmailFree(users, email, me.username);
+    await users.updateOne({ _id: me.username }, email ? { $set: { email } } : { $unset: { email: '' } });
+    return res.status(200).json({ ok: true, email });
   }
 
   if (b.action === 'login') {
