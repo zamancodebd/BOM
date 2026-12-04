@@ -391,6 +391,7 @@ function alertOf(o){
     if(d<=s.inhouseBuffer+s.red && a.notIn.length){ level= level==='ok'?'amber':level; reasons.push('Booked, not in-house: '+a.notIn.join(', ')); }
     if(d<=s.amber && fab==='pending'){ level= level==='ok'?'amber':level; reasons.push('Fabric not booked'+(ft?` (${ft})`:'')); }
   }
+  if(o.osMismatch && o.osMismatch.units!=null){ reasons.push(`Order Summary qty ${fmt(o.osMismatch.units)} ≠ PO PDF ${fmt(o.units)} (PDF kept)`); if(level==='ok') level='amber'; }
   return {level, reasons, days:d};
 }
 function openOrders(){ return Object.values(DB.orders).filter(o=>!isShipped(o) && o.status!=='cancelled'); }
@@ -482,25 +483,42 @@ function diffFields(a, b){
   if(b.acc && a.acc) ACC.forEach(x=>{ const o=a.acc[x.key]?.status, n=b.acc[x.key]?.status; if(o && n && o!==n) out.push(`${x.name} ${o} → ${n}`); });
   return out;
 }
+// Fields the buyer's PO PDF owns ("mother data"): an Order Summary import never overwrites them once a PDF was imported.
+const PDF_FIELDS = ['style','desc','lineCode','sizes','units','pcs','pcsPerPack','cartons','perCarton','poInfo'];
+function pdfPOs(){ const s=new Set(); Object.values(DB.orders).forEach(o=>{ if(o.pdfAt) s.add(o.po); }); return s; }
 function mergeOrders(list, source){
-  let added=0, updated=0;
+  let added=0, updated=0; const skipped=[], mismatches=[];
+  const pdfPO = source==='Order Summary' ? pdfPOs() : null;
   list.forEach(n=>{
     const ex = DB.orders[n.id];
+    if(source==='PO PDF'){ n.pdfAt = n.pdfPrinted || new Date().toISOString(); }
+    if(!ex && pdfPO && pdfPO.has(n.po)){ skipped.push(n); return; }   // PO comes from a PDF and has no such colour/pack line
     if(!ex){ n.ship = n._shipQty ? [{date:'', qty:n._shipQty, note:'From '+source}] : []; delete n._shipQty; n.notes=''; n.created=new Date().toISOString(); DB.orders[n.id]=n; added++; return; }
     const keep = {ship:ex.ship, status:ex.status, notes:ex.notes, inspection:ex.inspection, created:ex.created, ffOriginal:ex.ffOriginal, delayReason:ex.delayReason};
     if(ex.ff && n.ff && ex.ff!==n.ff && !ex.ffOriginal) keep.ffOriginal = ex.ff;
     if(!n.ff) n.ff = ex.ff;
     // Newest file wins for everything that file contains. A PO PDF has no accessory status, fabric or price,
     // so those stay as they were; an Order Summary replaces them.
-    if(source==='PO PDF'){ n.acc = ex.acc; n.fabric = ex.fabric; n.fob = ex.fob; n.value = ex.value; n.pp=ex.pp; n.fileHandover=ex.fileHandover; if(ex.src==='Order Summary') n.src='Order Summary + PO PDF'; }
-    else if(ex.poInfo){ n.poInfo = ex.poInfo; n.cartons = ex.cartons; n.perCarton = ex.perCarton; }
+    if(source==='PO PDF'){
+      n.acc = ex.acc; n.fabric = ex.fabric; n.fob = ex.fob; n.value = ex.value; n.pp=ex.pp; n.fileHandover=ex.fileHandover;
+      if(ex.season) n.season = ex.season;            // keep the Order Summary season (used to match fabric)
+      if(ex.src && ex.src!=='PO PDF') n.src = 'Order Summary + PO PDF';
+      if(ex.osUnits!=null){ keep.osMismatch = ex.osUnits!==n.units ? {units:ex.osUnits} : null; keep.osUnits = ex.osUnits; }
+    } else if(ex.pdfAt){
+      // PO PDF is the master: keep its PO fields, take everything else from the Order Summary
+      PDF_FIELDS.forEach(f=>{ if(ex[f]!=null) keep[f]=ex[f]; });
+      keep.src = 'Order Summary + PO PDF';
+      keep.osUnits = n.units;
+      keep.osMismatch = (n.units && ex.units && n.units!==ex.units) ? {units:n.units} : null;
+      if(keep.osMismatch) mismatches.push({o:ex, os:n.units});
+    } else if(ex.poInfo){ n.poInfo = ex.poInfo; n.cartons = ex.cartons; n.perCarton = ex.perCarton; }
     const changes = diffFields(ex, n); if(changes.length){ keep.history = [{t:new Date().toISOString(), what:`${source} update: ${changes.join('; ')}`}, ...(ex.history||[])].slice(0,100); }
     if(n._shipQty && !(ex.ship||[]).length) keep.ship=[{date:'',qty:n._shipQty,note:'From '+source}];
     delete n._shipQty;
     DB.orders[n.id] = Object.assign({}, ex, n, keep); updated++;
   });
-  logChange(`${source} import: ${added} new, ${updated} updated`);
-  save(); return {added, updated};
+  logChange(`${source} import: ${added} new, ${updated} updated${skipped.length?`, ${skipped.length} skipped (PO from PDF)`:''}${mismatches.length?`, ${mismatches.length} qty differences`:''}`);
+  save(); return {added, updated, skipped, mismatches};
 }
 
 /* ================= Import: TNA workbook ================= */
@@ -696,8 +714,14 @@ async function pdfLines(buf){
       else { cur={y:it.y, items:[it]}; lines.push(cur); }
     }
   }
-  return lines.map(l=>l.items.sort((a,b)=>a.x-b.x).map(i=>i.s.trim()).join(' ').replace(/\s+/g,' ').trim())
+  const all = lines.map(l=>l.items.sort((a,b)=>a.x-b.x).map(i=>i.s.trim()).join(' ').replace(/\s+/g,' ').trim());
+  const pm = all.join(' ').match(/Printed Date:\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2})[.:](\d{2})\s*(AM|PM)?/i);
+  let printed = '';
+  if(pm){ let h=+pm[4]; if(pm[6]){ if(/pm/i.test(pm[6]) && h<12) h+=12; if(/am/i.test(pm[6]) && h===12) h=0; } printed = `${pm[3]}-${pm[2].padStart(2,'0')}-${pm[1].padStart(2,'0')}T${String(h).padStart(2,'0')}:${pm[5]}:00`; }
+  const out = all
     .filter(l=>!/^MATALAN Purchase Order Supplier Copy/i.test(l) && !/Matalan Standard Terms|MUST BE ON ALL PRODUCTS/i.test(l));
+  out.printed = printed;
+  return out;
 }
 function parseSizeHeader(rest){
   if(/age\s*\d+/i.test(rest)) return rest.match(/Age\s*\d+\s*(?:Years?|Yrs?)?|Total/gi).map(s=>s.trim());
@@ -784,7 +808,7 @@ function parsePOPdfLines(lines){
   });
   return {head, orders};
 }
-async function parsePOPdf(file){ const lines = await pdfLines(await file.arrayBuffer()); return parsePOPdfLines(lines); }
+async function parsePOPdf(file){ const lines = await pdfLines(await file.arrayBuffer()); const r = parsePOPdfLines(lines); r.orders.forEach(o=>{ o.pdfPrinted = lines.printed || ''; o.pdfFile = file.name; }); r.head.printed = lines.printed || ''; return r; }
 
 /* ================= UI: navigation ================= */
 const VIEWS = [
@@ -1429,7 +1453,7 @@ let PENDING=null;
 function vImport(){
   return `<h2>Import / export</h2><p class="sub">Bring in your files. Nothing is saved until you check the preview and press Save.</p>
   <div class="grid2">
-    <div class="drop" onclick="$('#filePdf').click()"><b>Buyer PO PDF</b>Matalan PO (Supplier copy). Reads POs, colours, sizes, pack type, cartons, hang tag / hanger / care label codes. You can pick several PDFs.</div>
+    <div class="drop" onclick="$('#filePdf').click()"><b>Buyer PO PDFs (master data)</b>Pick one or many Matalan PO PDFs at once (hold Ctrl or Shift, or drag a whole selection). Reads POs, colours, sizes, pack type, cartons and label codes; a re-printed PO replaces the older one.</div>
     <div class="drop" onclick="$('#fileOS').click()"><b>Order Summary Excel</b>Reads every PO line with FF date, sizes, FOB, accessories booking and in-house status, fabric.</div>
     <div class="drop" onclick="$('#fileTNA').click()"><b>TNA Excel</b>Reads the TNA (samples & trims sent), Test and Ex-factory inspection sheets.</div>
     <div class="drop" onclick="$('#fileFab').click()"><b>Fabric files</b>Your fabric booking sheet (Master sheet / Fleece fabric) and/or the store's Daily Finished Fabrics report. You can pick both at once.</div>
@@ -1447,10 +1471,11 @@ function previewHTML(){
   if(P.kind==='orders'){
     const L=P.orders; const isNew=o=>!DB.orders[o.id];
     return `<div class="card" style="margin-top:16px;border-color:var(--accent)"><h3>Preview: ${esc(P.title)}</h3>
-    <p>${L.length} PO lines found · <b>${L.filter(isNew).length} new</b> · ${L.filter(o=>!isNew(o)).length} will be updated with this file's values (shipments, notes and inspections you entered are kept). ${P.kind2==='pdf'?'<b>The PO PDF has no FF date — enter it below.</b>':''}</p>
+    <p>${L.length} PO lines found · <b>${L.filter(isNew).length} new</b> · ${L.filter(o=>!isNew(o)).length} will be updated with this file's values (shipments, notes and inspections you entered are kept). </p>
     ${P.warn?`<p class="small" style="color:var(--red)">${esc(P.warn)}</p>`:''}
-    <div class="tablewrap" style="max-height:420px"><table class="small"><thead><tr><th></th><th>Style</th><th>PO</th><th>Colour</th><th>Pack</th><th>FF date</th><th class="num">Units</th><th class="num">Pcs</th><th>Sizes</th><th class="num">Cartons</th></tr></thead><tbody>
-    ${L.map((o,i)=>`<tr><td>${isNew(o)?'<span class="chip blue">new</span>':'<span class="chip grey">update</span>'}</td><td>${esc(o.style)}</td><td>${esc(o.po)}</td><td>${esc(o.colour)}</td><td>${esc(o.pack)}</td>
+    ${P.kind2==='pdf'?pdfPreviewExtras(P):osPreviewExtras(P)}
+    <div class="tablewrap" style="max-height:420px"><table class="small"><thead><tr><th></th>${P.kind2==='pdf'?'<th>File</th>':''}<th>Style</th><th>PO</th><th>Colour</th><th>Pack</th><th>FF date</th><th class="num">Units</th><th class="num">Pcs</th><th>Sizes</th><th class="num">Cartons</th></tr></thead><tbody>
+    ${L.map((o,i)=>`<tr><td>${isNew(o)?(P.kind2==='os'&&pdfSkip(o)?'<span class="chip amber" title="This PO comes from a PDF that has no such colour/pack line">skipped</span>':'<span class="chip blue">new</span>'):(P.kind2==='os'&&DB.orders[o.id].pdfAt?'<span class="chip grey" title="PO details kept from the PDF">update*</span>':'<span class="chip grey">update</span>')}</td>${P.kind2==='pdf'?`<td class="muted">${esc((o.pdfFile||'').slice(0,28))}</td>`:''}<td>${esc(o.style)}</td><td>${esc(o.po)}</td><td>${esc(o.colour)}</td><td>${esc(o.pack)}</td>
     <td>${P.kind2==='pdf'?`<input type="date" value="${esc(o.ff||DB.orders[o.id]?.ff||'')}" onchange="PENDING.orders[${i}].ff=this.value">`:showDate(o.ff)}</td><td class="num">${fmt(o.units)}</td><td class="num">${fmt(o.pcs)}</td>
     <td style="white-space:normal">${Object.entries(o.sizes).sort((a,b)=>sizeOrder(a[0])-sizeOrder(b[0])).map(([k,v])=>`${esc(k)}: ${fmt(v)}`).join(' · ')}</td><td class="num">${fmt(o.cartons)}</td></tr>`).join('')}
     </tbody></table></div>
@@ -1476,9 +1501,37 @@ function previewHTML(){
   }
   return '';
 }
+function pdfSkip(o){ return !DB.orders[o.id] && pdfPOs().has(o.po); }
+function pdfPreviewExtras(P){
+  const noFF = P.orders.filter(o=>!o.ff && !DB.orders[o.id]?.ff).length;
+  return `<div class="card small" style="background:#fafbfd">
+    <p style="margin:0 0 6px"><b>The PO PDF is the master data.</b> Style, description, colour, pack, line codes, sizes, quantities, pcs per pack, cartons and label codes come from the PDF, and a later Order Summary upload will not overwrite them. FF date, FOB, accessories and fabric still come from the Order Summary.</p>
+    ${(P.files||[]).length?`<p style="margin:0 0 6px">${P.files.map(f=>`<b>${esc(f.name)}</b>${f.printed?` (printed ${showDate(f.printed.slice(0,10))})`:''}: ${f.pos.length} PO${f.pos.length>1?'s':''}, ${f.lines} line${f.lines>1?'s':''}`).join(' · ')}</p>`:''}
+    ${P.dupes?`<p style="margin:0 0 6px;color:var(--amber)">${P.dupes} PO line${P.dupes>1?'s were':' was'} in more than one PDF — the latest printed revision is used.</p>`:''}
+    ${noFF?`<p style="margin:0 0 6px">${noFF} line${noFF>1?'s have':' has'} no FF date (the PDF has none). Set one date for all of them: <input type="date" value="${esc(P.bulkFF||'')}" onchange="PENDING.bulkFF=this.value"> <span class="muted">or fill them in the table below, or leave them for the Order Summary.</span></p>`:''}
+    ${(P.missing||[]).length?`<div style="margin:6px 0 0;padding:8px;border:1px solid #f0b400;border-radius:6px;background:var(--amber-bg)"><b>${P.missing.length} line${P.missing.length>1?'s':''} in the dashboard ${P.missing.length>1?'are':'is'} not in these PO PDFs</b> (a colour or pack may have been removed from the PO):
+      ${P.missing.map(o=>`${esc(o.po)} ${esc(o.colour)} ${esc(o.pack)}`).join(', ')}
+      <br><label><input type="checkbox" ${P.cancelMissing?'checked':''} onchange="PENDING.cancelMissing=this.checked"> Mark them as Cancelled</label></div>`:''}
+  </div>`;
+}
+function osPreviewExtras(P){
+  const kept = P.orders.filter(o=>DB.orders[o.id]?.pdfAt);
+  const diff = kept.filter(o=>o.units && DB.orders[o.id].units && o.units!==DB.orders[o.id].units);
+  const skip = P.orders.filter(pdfSkip);
+  if(!kept.length && !skip.length) return '';
+  return `<div class="card small" style="background:#fafbfd"><p style="margin:0"><b>${kept.length}</b> line${kept.length===1?'':'s'} came from PO PDFs: their style, sizes and quantities are kept from the PDF (marked update*); FF date, FOB, accessories and fabric are updated from this file.</p>
+    ${diff.length?`<p style="margin:6px 0 0;color:var(--amber)"><b>${diff.length} quantity difference${diff.length>1?'s':''}</b> between this file and the PO PDF (PDF kept, the PO is flagged): ${diff.slice(0,12).map(o=>`${esc(o.po)} ${esc(o.colour)} ${esc(o.pack)}: file ${fmt(o.units)} vs PDF ${fmt(DB.orders[o.id].units)}`).join(' · ')}${diff.length>12?' …':''}</p>`:''}
+    ${skip.length?`<p style="margin:6px 0 0;color:var(--amber)"><b>${skip.length}</b> line${skip.length>1?'s are':' is'} skipped: the PO comes from a PDF that has no such colour/pack (${skip.slice(0,8).map(o=>`${esc(o.po)} ${esc(o.colour)} ${esc(o.pack)}`).join(', ')}${skip.length>8?' …':''}).</p>`:''}</div>`;
+}
 function commitPending(){
   const P=PENDING; if(!P) return;
-  if(P.kind==='orders'){ const r=mergeOrders(P.orders, P.kind2==='pdf'?'PO PDF':'Order Summary'); toast(`Saved: ${r.added} new, ${r.updated} updated`); }
+  if(P.kind==='orders'){
+    if(P.kind2==='pdf' && P.bulkFF){ const d=toISODate(P.bulkFF); P.orders.forEach(o=>{ if(!o.ff && !DB.orders[o.id]?.ff) o.ff=d; }); }
+    const r=mergeOrders(P.orders, P.kind2==='pdf'?'PO PDF':'Order Summary');
+    if(P.kind2==='pdf' && P.cancelMissing) (P.missing||[]).forEach(o=>{ const x=DB.orders[o.id]; if(!x) return; x.status='cancelled'; x.history=x.history||[]; x.history.unshift({t:new Date().toISOString(), what:'Status: Cancelled (not in the latest PO PDF)'}); });
+    if(P.kind2==='pdf' && P.cancelMissing) save();
+    toast(`Saved: ${r.added} new, ${r.updated} updated${r.skipped.length?`, ${r.skipped.length} skipped`:''}${r.mismatches.length?`, ${r.mismatches.length} qty differences flagged`:''}`);
+  }
   if(P.kind==='tna'){ const r=mergeTNA(P.res); toast(`Saved: ${r.s} submissions, ${r.t} tests, ${r.ins} inspections`); }
   if(P.kind==='fabric'){
     DB.fabricMeta = DB.fabricMeta||{};
@@ -1491,11 +1544,26 @@ function commitPending(){
   PENDING=null; go('today');
 }
 $('#filePdf').onchange = async e=>{
-  const files=[...e.target.files]; e.target.value=''; if(!files.length) return; toast('Reading PDF…');
-  try{ let orders=[], head=null, warn=[];
-    for(const f of files){ const r=await parsePOPdf(f); if(!r.orders.length) warn.push(`${f.name}: no PO tables found (is it a scanned image?)`); orders=orders.concat(r.orders); head=head||r.head; }
+  const files=[...e.target.files]; e.target.value=''; if(!files.length) return;
+  try{
+    const byId=new Map(), warn=[], fileInfo=[]; let head=null, dupes=0;
+    for(let i=0;i<files.length;i++){
+      const f=files[i]; toast(`Reading PDF ${i+1} of ${files.length}: ${f.name}`);
+      let r; try{ r=await parsePOPdf(f); }catch(err){ warn.push(`${f.name}: could not be read (${err.message})`); continue; }
+      if(!r.orders.length){ warn.push(`${f.name}: no PO tables found (is it a scanned image?)`); continue; }
+      head=head||r.head; fileInfo.push({name:f.name, printed:r.head.printed, pos:[...new Set(r.orders.map(o=>o.po))], lines:r.orders.length});
+      r.orders.forEach(o=>{ const prev=byId.get(o.id);
+        if(prev){ dupes++; if((o.pdfPrinted||'') < (prev.pdfPrinted||'')) return; }   // keep the latest printed revision
+        byId.set(o.id,o); });
+    }
+    const orders=[...byId.values()].sort((a,b)=>a.po.localeCompare(b.po)||a.colour.localeCompare(b.colour));
     orders.forEach(o=>{ if(DB.orders[o.id]?.ff) o.ff=DB.orders[o.id].ff; });
-    PENDING={kind:'orders', kind2:'pdf', title:files.map(f=>f.name).join(', '), orders, head, warn:warn.join(' ')}; go('import');
+    if(!orders.length) return alert(warn.join('\n') || 'No PO data found in those PDFs.');
+    // lines in the dashboard for these POs that the PDFs no longer contain
+    const ids=new Set(orders.map(o=>o.id)), pos=new Set(orders.map(o=>o.po));
+    const missing=Object.values(DB.orders).filter(o=>pos.has(o.po) && !ids.has(o.id) && o.status!=='cancelled');
+    PENDING={kind:'orders', kind2:'pdf', title:`${files.length} PDF file${files.length>1?'s':''}`, orders, head, warn:warn.join(' '), files:fileInfo, dupes, missing, cancelMissing:false, bulkFF:''};
+    go('import');
   }catch(err){ console.error(err); alert('Could not read the PDF: '+err.message); }
 };
 $('#fileOS').onchange = async e=>{
