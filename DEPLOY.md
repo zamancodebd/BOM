@@ -102,6 +102,16 @@ The login screen has **"Email me a login link"**: type your email, click the lin
 
 Optional: `APP_URL` = `https://bom-orpin.vercel.app` makes sure the links always point to that address.
 
+## Step 6c — Tech pack storage (for the Tech packs page)
+
+Tech pack PDFs are stored in **Vercel Blob** (free plan: 1 GB).
+
+1. Vercel → your project → **Storage** → **Create** → **Blob**. Give it a name (e.g. `techpacks`). If asked for access, choose **Public**.
+2. Choose **Connect to project** (BOM) for all environments. This adds `BLOB_READ_WRITE_TOKEN` by itself.
+3. **Deployments → ⋯ → Redeploy**.
+
+Files go straight from your browser to the storage, so large PDFs (up to 100 MB each; change with `TECHPACK_MAX_MB`) are fine. Each file gets a long random web address; anyone who has that exact link can open the PDF, so do not post the links publicly.
+
 ## Step 7 — Turn on the AI assistant (optional)
 
 The **AI assistant** page uses Claude (by Anthropic) to check your data and answer questions. It needs its own key, and Anthropic charges per use (pay as you go).

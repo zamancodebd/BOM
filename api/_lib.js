@@ -4,7 +4,7 @@ const { MongoClient } = require('mongodb');
 
 const COOKIE = 'tna_session';
 const SESSION_DAYS = 30;
-const KINDS = ['orders', 'subs', 'tests', 'styleTasks'];                 // one Mongo document per record
+const KINDS = ['orders', 'subs', 'tests', 'styleTasks', 'techpacks'];                 // one Mongo document per record
 const BLOBS = ['fabricBook', 'fabricStock', 'fabricMeta', 'settings', 'log', 'imported']; // one document each
 const ROLES = ['owner', 'editor', 'viewer'];
 

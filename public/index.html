@@ -92,6 +92,19 @@ button.danger{color:var(--red)}
 .loginbox{background:#fff;border-radius:12px;padding:26px 28px;width:min(380px,100%);display:flex;flex-direction:column;gap:12px}
 .loginbox label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .loginbox h2{margin:0}
+.tpgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.tpcard{background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden;display:flex;flex-direction:column}
+.tpcard .th{height:230px;background:#f0f2f5;display:flex;align-items:center;justify-content:center;cursor:pointer;overflow:hidden}
+.tpcard .th img{max-width:100%;max-height:100%;object-fit:contain}
+.tpcard .bd{padding:10px 12px;display:flex;flex-direction:column;gap:4px;flex:1}
+.tpcard .ac{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:6px}
+.tpcard .ac .btn{padding:4px 10px;font-size:12px}
+.tpview{position:fixed;inset:0;background:rgba(15,20,30,.85);z-index:40;display:none;flex-direction:column}
+.tpview.open{display:flex}
+.tpview .bar2{display:flex;align-items:center;gap:10px;padding:10px 14px;color:#fff;flex-wrap:wrap}
+.tpview .bar2 b{font-size:15px}
+.tpview iframe{flex:1;border:0;background:#fff;width:100%}
+.tplink{cursor:pointer;color:var(--blue);font-size:12px;white-space:nowrap}
 .sheet table{border-collapse:separate;border-spacing:0}
 .sheet td{padding:2px 4px}
 .sheet td input,.sheet td select{font-size:12px;padding:3px 5px;border:1px solid transparent;border-radius:4px;background:transparent}
@@ -143,6 +156,8 @@ body.ro .rohide{display:none!important}
 <input type="file" id="fileTNA" accept=".xlsx,.xls" hidden>
 <input type="file" id="fileBackup" accept=".json" hidden>
 <input type="file" id="fileFab" accept=".xlsx,.xls,.xlsm" multiple hidden>
+<input type="file" id="fileTP" accept=".pdf,application/pdf" multiple hidden>
+<div class="tpview" id="tpView"></div>
 
 <script>
 /* ================= Data & storage ================= */
@@ -184,9 +199,9 @@ const TEST_STATUS = ['Sent','Mail Confirmation','Pass','Fail'];
 let DB = null;           // filled by boot()
 let MODE = 'local';      // 'local' = this browser only (file opened from disk); 'online' = Vercel + MongoDB
 let ME = null;           // logged-in user {username,name,role}
-const KINDS = ['orders','subs','tests','styleTasks'], BLOBS = ['fabricBook','fabricStock','fabricMeta','settings','log','imported'];
+const KINDS = ['orders','subs','tests','styleTasks','techpacks'], BLOBS = ['fabricBook','fabricStock','fabricMeta','settings','log','imported'];
 let SNAP = null, SYNC = {timer:null, busy:false, again:false, state:'saved', error:''};
-function blankDB(){ return {orders:{}, subs:{}, tests:{}, styleTasks:{}, fabricBook:[], fabricStock:[], fabricMeta:{}, settings:{red:30, amber:45, inhouseBuffer:21, tolerance:98}, log:[], imported:{}}; }
+function blankDB(){ return {orders:{}, subs:{}, tests:{}, styleTasks:{}, techpacks:{}, fabricBook:[], fabricStock:[], fabricMeta:{}, settings:{red:30, amber:45, inhouseBuffer:21, tolerance:98}, log:[], imported:{}}; }
 function load(){
   try{ const d = JSON.parse(localStorage.getItem(STORE_KEY)); if(d && d.orders) return Object.assign(blankDB(), d); }catch(e){}
   return blankDB();
@@ -812,7 +827,7 @@ async function parsePOPdf(file){ const lines = await pdfLines(await file.arrayBu
 
 /* ================= UI: navigation ================= */
 const VIEWS = [
-  ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['tasks','Style tasks'],['styleacc','Style accessories'],['acc','Accessories'],['fabric','Fabric'],['subs','Samples & trims'],
+  ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['tasks','Style tasks'],['styleacc','Style accessories'],['techpacks','Tech packs'],['acc','Accessories'],['fabric','Fabric'],['subs','Samples & trims'],
   ['tests','Tests'],['ship','Inspection & shipment'],['import','Import / export'],['settings','Settings']
 ];
 let VIEW = location.hash.slice(1) || 'today';
@@ -827,7 +842,7 @@ function renderNav(){
       : `<div class="foot">${Object.keys(DB.orders).length} PO lines saved<br>Data is kept in this browser</div>`);
   if(MODE==='online') setSync(SYNC.state, SYNC.error);
 }
-function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, tasks:vTasks, styleacc:vStyleAcc, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
+function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, tasks:vTasks, styleacc:vStyleAcc, techpacks:vTechpacks, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
 window.addEventListener('hashchange', ()=>{ const v=location.hash.slice(1); if(v && v!==VIEW){ VIEW=v; render(); } });
 
 function alertChip(a){ if(a.level==='cancelled') return '<span class="chip grey">Cancelled</span>'; if(a.level==='shipped') return '<span class="chip grey">Shipped</span>'; if(a.level==='late') return '<span class="chip red">Past FF</span>'; if(a.level==='red') return '<span class="chip red">Red</span>'; if(a.level==='amber') return '<span class="chip amber">Warning</span>'; return '<span class="chip green">OK</span>'; }
@@ -1273,7 +1288,7 @@ function vTasks(){
   <div class="row" style="margin-bottom:12px"><input type="search" placeholder="Search style or PO…" value="${esc(TF.q)}" oninput="TF.q=this.value;render();const i=document.querySelector('#main input[type=search]');i.focus();i.setSelectionRange(i.value.length,i.value.length)">
     <select onchange="TF.show=this.value;render()">${[['open','Styles with open POs'],['attention','Needs attention (overdue / due in 7 days)'],['all','All styles, including shipped POs']].map(([v,l])=>`<option value="${v}" ${TF.show===v?'selected':''}>${l}</option>`).join('')}</select></div>
   ${shown.length?shown.map(g=>{ const s=sums.get(g.style); const pos=poList(g); const pct=s.total?Math.round(s.done/s.total*100):0;
-    return `<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(g.style)} <span class="muted" style="font-weight:400">${esc(g.desc)}</span></h3>
+    return `<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(g.style)} <span class="muted" style="font-weight:400">${esc(g.desc)}</span> ${tpLink(g.style)}</h3>
       <div class="row small"><span>First FF <b>${g.firstFF?showDate(g.firstFF):'—'}</b></span>${s.overdue?`<span class="chip red">${s.overdue} overdue</span>`:''}${s.soon?`<span class="chip amber">${s.soon} due soon</span>`:''}
       <span class="bar" style="display:inline-block;width:90px;vertical-align:middle"><i style="width:${pct}%"></i></span> ${s.done}/${s.total}</div></div>
     <div class="grid2" style="margin-top:10px">
@@ -1365,6 +1380,145 @@ function saveAllSuggested(){
   save(); render(); toast(`Saved ${styles.length} styles`);
 }
 
+/* ================= View: Tech packs (PDF files in Vercel Blob) ================= */
+let TPF = {q:'', style:''}, TPQ = null;   // TPQ = files waiting to be uploaded
+const BLOB_CLIENT = 'https://esm.sh/@vercel/blob@2.9.0/client';
+function tpList(){ return Object.values(DB.techpacks||{}).filter(t=>!t.deleted); }
+function tpLatest(style){ return tpList().filter(t=>t.style===style).sort((a,b)=>(b.uploadedAt||'').localeCompare(a.uploadedAt||''))[0] || null; }
+function tpLink(style){ const t=tpLatest(style); return t?`<span class="tplink" onclick="event.stopPropagation();viewTP('${esc(t.id)}')" title="Open the tech pack">📄 Tech pack</span>`:''; }
+function fmtMB(n){ return n ? (n/1048576).toFixed(n>10485760?0:1)+' MB' : ''; }
+function vTechpacks(){
+  const all = tpList();
+  const styles = [...new Set(Object.values(DB.orders).map(o=>o.style).concat(all.map(t=>t.style)).filter(Boolean))].sort();
+  let list = all;
+  if(TPF.style) list = list.filter(t=>t.style===TPF.style);
+  if(TPF.q){ const q=TPF.q.toLowerCase(); list = list.filter(t=>[t.style,t.title,t.fileName,t.info?.season,t.info?.description].join(' ').toLowerCase().includes(q)); }
+  // newest version of each style first; older versions listed under it
+  const groups = {}; list.forEach(t=>{ (groups[t.style||'(no style)']=groups[t.style||'(no style)']||[]).push(t); });
+  Object.values(groups).forEach(g=>g.sort((a,b)=>(b.uploadedAt||'').localeCompare(a.uploadedAt||'')));
+  const keys = Object.keys(groups).sort();
+  const noTP = [...new Set(openOrders().map(o=>o.style))].filter(st=>!all.some(t=>t.style===st)).sort();
+  return `<h2>Tech packs</h2><p class="sub">Upload each style's tech pack PDF. Click a card to open the full PDF — all pages, zoom, print and download.</p>
+  ${MODE!=='online'?'<div class="card">Tech pack upload works in the online version only (it needs the file storage).</div>':''}
+  ${MODE==='online' && canEdit()?`<div class="drop rohide" onclick="$('#fileTP').click()"><b>Upload tech pack PDFs</b>Pick one or many PDFs. The style is guessed from the file name or the first page — you confirm before upload. A new upload for the same style becomes the latest version; older ones are kept.</div>`:''}
+  <div id="tpQueue">${TPQ?tpQueueHTML():''}</div>
+  <div class="row" style="margin:14px 0 12px"><input type="search" placeholder="Search style, title, season…" value="${esc(TPF.q)}" oninput="TPF.q=this.value;render();const i=document.querySelector('#main input[type=search]');i.focus();i.setSelectionRange(i.value.length,i.value.length)">
+    <select onchange="TPF.style=this.value;render()"><option value="">All styles</option>${styles.map(st=>`<option ${TPF.style===st?'selected':''}>${esc(st)}</option>`).join('')}</select>
+    <span class="small muted">${all.length} file${all.length===1?'':'s'} · ${fmtMB(all.reduce((s2,t)=>s2+(t.size||0),0))}</span></div>
+  ${keys.length?`<div class="tpgrid">${keys.map(k=>{ const g=groups[k]; const t=g[0]; return tpCard(t, g.length-1) + (g.length>1?g.slice(1).map(o=>tpCard(o,0,true)).join(''):''); }).join('')}</div>`:'<div class="card empty">No tech packs yet.</div>'}
+  ${noTP.length?`<div class="card small" style="margin-top:16px"><b>${noTP.length} style${noTP.length>1?'s':''} with open POs have no tech pack yet:</b> ${noTP.map(esc).join(', ')}</div>`:''}`;
+}
+function tpCard(t, older, isOld){
+  const ff = Object.values(DB.orders).filter(o=>o.style===t.style && !isShipped(o)).map(o=>o.ff).filter(Boolean).sort()[0];
+  return `<div class="tpcard" style="${isOld?'opacity:.7':''}">
+    <div class="th" onclick="viewTP('${esc(t.id)}')">${t.thumb?`<img src="${t.thumb}" alt="">`:'<span class="muted">PDF</span>'}</div>
+    <div class="bd"><b>${esc(t.style||'(no style)')}</b>${isOld?' <span class="chip grey">older version</span>':(older?` <span class="chip blue">latest · ${older} older</span>`:'')}
+      <span class="small">${esc(t.title||t.fileName)}</span>
+      <span class="small muted">${[t.info?.season, t.pages?t.pages+' pages':'', fmtMB(t.size)].filter(Boolean).map(esc).join(' · ')}</span>
+      ${t.info?.description?`<span class="small muted">${esc(t.info.description)}</span>`:''}
+      <span class="small muted">Uploaded ${showDate((t.uploadedAt||'').slice(0,10))}${t.uploadedBy?' by '+esc(t.uploadedBy):''}${ff?` · first FF ${showDate(ff)}`:''}</span>
+      <div class="ac"><button class="btn primary" onclick="viewTP('${esc(t.id)}')">View</button><a class="btn" href="${esc(t.url)}?download=1" download="${esc(t.fileName)}">Download</a>
+        ${canEdit()?`<button class="btn rohide" onclick="editTP('${esc(t.id)}')">Edit</button><button class="btn danger rohide" onclick="deleteTP('${esc(t.id)}')">Delete</button>`:''}</div></div></div>`;
+}
+function viewTP(id){
+  const t = DB.techpacks?.[id]; if(!t) return;
+  const v = $('#tpView');
+  v.innerHTML = `<div class="bar2"><b>${esc(t.style)}</b><span>${esc(t.title||t.fileName)}</span><span style="opacity:.7">${t.pages?t.pages+' pages · ':''}${fmtMB(t.size)}</span>
+    <span style="margin-left:auto;display:flex;gap:8px"><a class="btn" href="${esc(t.url)}" target="_blank" rel="noopener">Open in new tab</a><a class="btn" href="${esc(t.url)}?download=1" download="${esc(t.fileName)}">Download</a><button class="btn primary" onclick="closeTP()">Close ✕</button></span></div>
+    <iframe src="${esc(t.url)}#view=FitH" title="Tech pack PDF"></iframe>`;
+  v.classList.add('open');
+}
+function closeTP(){ const v=$('#tpView'); v.classList.remove('open'); v.innerHTML=''; }
+document.addEventListener('keydown',e=>{ if(e.key==='Escape' && $('#tpView')?.classList.contains('open')) closeTP(); });
+
+// ---- reading a PDF before upload: page count, cover thumbnail, a few details ----
+async function tpInspect(file){
+  const pdf = await pdfjsLib.getDocument({data: await file.arrayBuffer()}).promise;
+  const page = await pdf.getPage(1); const vp0 = page.getViewport({scale:1});
+  const scale = Math.min(2, 360 / Math.max(vp0.width, vp0.height));
+  const vp = page.getViewport({scale}); const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  const ctx = c.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,c.width,c.height);
+  await page.render({canvasContext:ctx, viewport:vp}).promise;
+  let thumb = c.toDataURL('image/jpeg', 0.72); if(thumb.length > 60000) thumb = c.toDataURL('image/jpeg', 0.5);
+  let text = '';
+  for(let p=1; p<=Math.min(2,pdf.numPages); p++){ const tc = await (await pdf.getPage(p)).getTextContent(); text += ' ' + tc.items.map(i=>i.str).join(' '); }
+  text = text.replace(/\s+/g,' ');
+  return {pages: pdf.numPages, thumb, info: tpGuessInfo(text), style: tpGuessStyle(file.name + ' ' + text)};
+}
+function tpGuessStyle(text){
+  const T = text.toUpperCase().replace(/\s+/g,'');
+  const known = [...new Set(Object.values(DB.orders).map(o=>o.style))].sort((a,b)=>b.length-a.length);
+  const hit = known.find(st=>T.includes(normStyle(st))) || known.find(st=>{ const c=coreStyle(st); return c.length>=5 && T.includes(c); });
+  if(hit) return hit;
+  const m = text.toUpperCase().match(/\b[A-Z]{2,4}\d{2}[A-Z]{1,4}\d{1,3}[A-Z]?\b/); return m ? m[0] : '';
+}
+function tpGuessInfo(text){
+  const g = re => (text.match(re)||[])[1]?.trim() || '';
+  return { season: g(/\bSeason\s*[:\-]?\s*([A-Z]{0,2}\s?\d{2,4})/i) || g(/\b((?:SS|AW|FW|Y)\s?\d{2})\b/i),
+           description: g(/\b(?:Style\s*)?Description\s*[:\-]\s*([^:]{3,60}?)(?=\s{2,}|\s[A-Z][a-z]+\s*:|$)/i).slice(0,60),
+           composition: g(/\b(\d{2,3}\s?%\s?[A-Za-z][A-Za-z ]{2,40}(?:\s\d{1,3}\s?%\s?[A-Za-z]{3,20})?)/).slice(0,60) };
+}
+$('#fileTP').onchange = async e=>{
+  const files=[...e.target.files].filter(f=>/\.pdf$/i.test(f.name)); e.target.value=''; if(!files.length) return;
+  TPQ = files.map(f=>({file:f, name:f.name, size:f.size, style:'', title:f.name.replace(/\.pdf$/i,''), status:'reading', pct:0}));
+  render();
+  for(const q of TPQ){
+    try{ const r = await tpInspect(q.file); Object.assign(q, r, {status:'ready'}); }
+    catch(err){ q.status='ready'; q.note='Could not read the first page — it will still upload.'; q.style = tpGuessStyle(q.name); }
+    refreshTPQ();
+  }
+};
+function refreshTPQ(){ const el=$('#tpQueue'); if(el) el.innerHTML = TPQ?tpQueueHTML():''; }
+function tpQueueHTML(){
+  const styles=[...new Set(Object.values(DB.orders).map(o=>o.style))].sort();
+  const busy = TPQ.some(q=>q.status==='uploading'), ready = TPQ.filter(q=>q.status==='ready');
+  return `<div class="card" style="margin-top:14px;border-color:var(--accent)"><h3>Ready to upload (${TPQ.length})</h3>
+    <datalist id="tpStyles">${styles.map(st=>`<option value="${esc(st)}">`).join('')}</datalist>
+    <table class="small"><thead><tr><th></th><th>File</th><th>Style</th><th>Title</th><th>Pages</th><th>Size</th><th>Status</th></tr></thead><tbody>
+    ${TPQ.map((q,i)=>`<tr><td>${q.thumb?`<img src="${q.thumb}" style="height:54px;border:1px solid var(--line)">`:''}</td><td>${esc(q.name)}${q.note?`<br><span class="muted">${esc(q.note)}</span>`:''}</td>
+      <td><input list="tpStyles" value="${esc(q.style||'')}" placeholder="style no." style="width:130px" ${q.status!=='ready'?'disabled':''} onchange="TPQ[${i}].style=this.value.trim().toUpperCase()">${q.style && !styles.includes(q.style)?'<br><span class="muted">not in orders yet</span>':''}</td>
+      <td><input value="${esc(q.title||'')}" style="width:200px" ${q.status!=='ready'?'disabled':''} onchange="TPQ[${i}].title=this.value"></td>
+      <td>${q.pages||''}</td><td>${fmtMB(q.size)}</td>
+      <td>${q.status==='reading'?'Reading…':q.status==='uploading'?`Uploading ${q.pct||0}%`:q.status==='done'?'<span class="chip green">Uploaded</span>':q.status==='error'?`<span class="chip red" title="${esc(q.error||'')}">Failed</span> <span class="muted">${esc(q.error||'')}</span>`:'<span class="chip blue">Ready</span>'}</td></tr>`).join('')}
+    </tbody></table>
+    <div class="row" style="margin-top:10px">${ready.length?`<button class="btn primary" ${busy?'disabled':''} onclick="uploadTPQ()">Upload ${ready.length} file${ready.length>1?'s':''}</button>`:''}<button class="btn" ${busy?'disabled':''} onclick="TPQ=null;render()">${TPQ.every(q=>q.status==='done')?'Done':'Cancel'}</button></div></div>`;
+}
+async function uploadTPQ(){
+  const todo = TPQ.filter(q=>q.status==='ready');
+  if(todo.some(q=>!q.style)) return alert('Enter the style number for every file first.');
+  let blob; try{ blob = await import(BLOB_CLIENT); }catch(err){ return alert('Could not load the upload tool. Check your internet connection and try again.'); }
+  for(const q of todo){
+    q.status='uploading'; q.pct=0; refreshTPQ();
+    try{
+      const safe = q.name.replace(/[^A-Za-z0-9._-]+/g,'_');
+      const res = await blob.upload(`techpacks/${q.style.replace(/[^A-Za-z0-9_-]+/g,'_')}/${safe}`, q.file, {
+        access:'public', handleUploadUrl:'/api/techpack', contentType:'application/pdf', multipart: q.size > 8*1024*1024,
+        onUploadProgress: p=>{ q.pct=Math.round(p.percentage||0); const now=Date.now(); if(!q._t || now-q._t>400){ q._t=now; refreshTPQ(); } } });
+      const id = 'tp' + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+      DB.techpacks = DB.techpacks || {};
+      DB.techpacks[id] = {id, style:q.style, title:q.title||q.name, fileName:q.name, url:res.url, pathname:res.pathname, size:q.size, pages:q.pages||null,
+        thumb:q.thumb||'', info:q.info||{}, uploadedBy:ME?.name||'', uploadedAt:new Date().toISOString()};
+      q.status='done'; save();
+    }catch(err){ q.status='error'; q.error = String(err && err.message || err).slice(0,200); }
+    refreshTPQ();
+  }
+  if(TPQ.every(q=>q.status==='done')){ toast('Tech packs uploaded'); TPQ=null; }
+  render();
+}
+function editTP(id){
+  const t=DB.techpacks[id]; if(!t) return;
+  const st = prompt('Style number for this tech pack', t.style||''); if(st===null) return;
+  const ti = prompt('Title', t.title||t.fileName); if(ti===null) return;
+  t.style = st.trim().toUpperCase(); t.title = ti.trim() || t.fileName; save(); render(); toast('Saved');
+}
+async function deleteTP(id){
+  const t=DB.techpacks[id]; if(!t) return;
+  if(!confirm(`Delete the tech pack "${t.title||t.fileName}" for ${t.style}? The PDF file is removed permanently.`)) return;
+  try{ await api('/api/techpack', {body:{action:'delete', url:t.url}}); }
+  catch(err){ if(!confirm(`The file could not be removed from storage (${err.message}). Remove it from the list anyway?`)) return; }
+  delete DB.techpacks[id]; save(); render(); toast('Deleted');
+}
+
 /* ================= View: Style wall ================= */
 function vStyles(){
   const by={}; Object.values(DB.orders).forEach(o=>{ (by[o.style]=by[o.style]||[]).push(o); });
@@ -1373,7 +1527,7 @@ function vStyles(){
     const L=by[st].sort((a,b)=>(a.ff||'9').localeCompare(b.ff||'9')); const keys=[...new Set(L.flatMap(o=>Object.keys(o.sizes||{})))].sort((a,b)=>sizeOrder(a)-sizeOrder(b));
     const units=L.reduce((s,o)=>s+(o.units||0),0), pcs=L.reduce((s,o)=>s+(o.pcs||0),0), shipU=L.reduce((s,o)=>s+shippedQty(o),0);
     const pos=new Set(L.map(o=>o.po)), shippedPOs=new Set(L.filter(isShipped).map(o=>o.po));
-    return `<div class="card"><h3>${esc(st)} <span class="muted" style="font-weight:400">${esc(L[0].desc.replace(/\s+(BLACK|NAVY|RED|GREEN|BLUE|ROYAL|BURG|WHITE|GREY|BURGUNDY)\b.*$/i,''))}</span></h3>
+    return `<div class="card"><h3>${esc(st)} ${tpLink(st)} <span class="muted" style="font-weight:400">${esc(L[0].desc.replace(/\s+(BLACK|NAVY|RED|GREEN|BLUE|ROYAL|BURG|WHITE|GREY|BURGUNDY)\b.*$/i,''))}</span></h3>
     <p class="small">${shippedPOs.size} of ${pos.size} POs shipped · ${fmt(shipU)} of ${fmt(units)} units · ${fmt(pcs)} pcs <span class="bar" style="display:inline-block;width:120px;vertical-align:middle"><i style="width:${units?Math.min(100,shipU/units*100):0}%"></i></span></p>
     <div class="tablewrap" style="max-height:none"><table class="small"><thead><tr><th></th><th>PO</th><th>Colour</th><th>Pack</th><th>FF</th>${keys.map(k=>`<th class="num">${esc(k)}</th>`).join('')}<th class="num">Units</th><th class="num">Cartons</th></tr></thead><tbody>
     ${L.map(o=>`<tr class="click" onclick="openOrder('${esc(o.id)}')"><td><span class="dot ${alertOf(o).level}"></span></td><td>${esc(o.po)}</td><td>${esc(o.colour)}</td><td>${esc(o.pack)}</td><td>${showDate(o.ff)}</td>${keys.map(k=>`<td class="num">${fmt(o.sizes?.[k])}</td>`).join('')}<td class="num"><b>${fmt(o.units)}</b></td><td class="num">${fmt(o.cartons)}</td></tr>`).join('')}
