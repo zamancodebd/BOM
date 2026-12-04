@@ -92,6 +92,10 @@ button.danger{color:var(--red)}
 .loginbox{background:#fff;border-radius:12px;padding:26px 28px;width:min(380px,100%);display:flex;flex-direction:column;gap:12px}
 .loginbox label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .loginbox h2{margin:0}
+.tk{display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+.tk input{width:18px;height:18px;cursor:pointer}
+.tkdate{font-size:12px;padding:3px 4px}
+.tknote{font-size:12px;padding:3px 6px;width:100%;margin-top:3px;border-color:#e3e6ec}
 .loginbox .pwrow{display:flex;gap:6px}.loginbox .pwrow input{flex:1;min-width:0}
 .loginbox .pweye{border:1px solid #cfd4dd;background:#fff;border-radius:6px;cursor:pointer;padding:0 10px;font-size:16px}
 .loginbox input{font-size:16px;padding:9px 10px}
@@ -161,9 +165,9 @@ const TEST_STATUS = ['Sent','Mail Confirmation','Pass','Fail'];
 let DB = null;           // filled by boot()
 let MODE = 'local';      // 'local' = this browser only (file opened from disk); 'online' = Vercel + MongoDB
 let ME = null;           // logged-in user {username,name,role}
-const KINDS = ['orders','subs','tests'], BLOBS = ['fabricBook','fabricStock','fabricMeta','settings','log','imported'];
+const KINDS = ['orders','subs','tests','styleTasks'], BLOBS = ['fabricBook','fabricStock','fabricMeta','settings','log','imported'];
 let SNAP = null, SYNC = {timer:null, busy:false, again:false, state:'saved', error:''};
-function blankDB(){ return {orders:{}, subs:{}, tests:{}, fabricBook:[], fabricStock:[], fabricMeta:{}, settings:{red:30, amber:45, inhouseBuffer:21, tolerance:98}, log:[], imported:{}}; }
+function blankDB(){ return {orders:{}, subs:{}, tests:{}, styleTasks:{}, fabricBook:[], fabricStock:[], fabricMeta:{}, settings:{red:30, amber:45, inhouseBuffer:21, tolerance:98}, log:[], imported:{}}; }
 function load(){
   try{ const d = JSON.parse(localStorage.getItem(STORE_KEY)); if(d && d.orders) return Object.assign(blankDB(), d); }catch(e){}
   return blankDB();
@@ -731,7 +735,7 @@ async function parsePOPdf(file){ const lines = await pdfLines(await file.arrayBu
 
 /* ================= UI: navigation ================= */
 const VIEWS = [
-  ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['acc','Accessories'],['fabric','Fabric'],['subs','Samples & trims'],
+  ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['tasks','Style tasks'],['acc','Accessories'],['fabric','Fabric'],['subs','Samples & trims'],
   ['tests','Tests'],['ship','Inspection & shipment'],['import','Import / export'],['settings','Settings']
 ];
 let VIEW = location.hash.slice(1) || 'today';
@@ -746,7 +750,7 @@ function renderNav(){
       : `<div class="foot">${Object.keys(DB.orders).length} PO lines saved<br>Data is kept in this browser</div>`);
   if(MODE==='online') setSync(SYNC.state, SYNC.error);
 }
-function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
+function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, tasks:vTasks, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
 window.addEventListener('hashchange', ()=>{ const v=location.hash.slice(1); if(v && v!==VIEW){ VIEW=v; render(); } });
 
 function alertChip(a){ if(a.level==='cancelled') return '<span class="chip grey">Cancelled</span>'; if(a.level==='shipped') return '<span class="chip grey">Shipped</span>'; if(a.level==='late') return '<span class="chip red">Past FF</span>'; if(a.level==='red') return '<span class="chip red">Red</span>'; if(a.level==='amber') return '<span class="chip amber">Warning</span>'; return '<span class="chip green">OK</span>'; }
@@ -779,6 +783,7 @@ function vToday(){
   </div>
   <div class="card"><h3>Red alerts — act now</h3>${tbl(red,'No red alerts. Good.')}</div>
   <div class="card"><h3>Warnings</h3>${tbl(amber,'No warnings.')}</div>
+  ${todayTasksCard()}
   ${late.length?`<div class="card"><h3>FF date passed — confirm shipped (${late.length})</h3><p class="small muted">These are past their FF date but have no shipment recorded. Mark the ones that have gone; any left here are late.</p>
     <div class="tablewrap" style="max-height:360px"><table><thead><tr><th>Style</th><th>PO</th><th>Colour / pack</th><th>FF date</th><th class="num">Units</th><th></th></tr></thead><tbody>${late.map(({o})=>`<tr><td>${esc(o.style)}</td><td class="click" onclick="openOrder('${esc(o.id)}')"><a>${esc(o.po)}</a></td><td>${esc(o.colour)} <span class="muted small">${esc(o.pack)}</span></td><td>${showDate(o.ff)}</td><td class="num">${fmt(o.units)}</td><td><button class="btn" onclick="shipOnFF('${esc(o.id)}')">Shipped on FF date</button></td></tr>`).join('')}</tbody></table></div>
     <p><button class="btn" onclick="if(confirm('Mark all ${late.length} as shipped in full on their FF date?')) shipOnFF(null)">Mark all ${late.length} shipped on their FF date</button></p></div>`:''}
@@ -994,6 +999,136 @@ function vFabric(){
   <td>${r.pct!=null?`<span class="bar" style="display:inline-block;width:60px;vertical-align:middle"><i style="width:${Math.min(100,r.pct)}%"></i></span> ${r.pct}%`:''}</td><td class="num">${fmt(r.issued)}</td><td class="num">${fmt(r.stock)}</td>
   <td>${r.pos.length?`<a href="#orders" onclick="F={q:'${esc(normStyle(r.pos[0].style))}',alert:'open',style:'',month:''};go('orders');return false">${r.pos.length}</a>`:''}</td><td>${showDate(r.ff)}</td></tr>`).join('')}
   </tbody></table></div>`;
+}
+
+/* ================= View: Style tasks (checklist) ================= */
+const STYLE_TASKS = [
+  {key:'dev',   name:'Development / initial sample', group:'Sample submission', days:120, src:'subs',  match:/develop|initial|proto/i},
+  {key:'red',   name:'Red seal sample',              group:'Sample submission', days:90,  src:'subs',  match:/red\s*seal/i},
+  {key:'gold',  name:'Gold seal sample',             group:'Sample submission', days:60,  src:'subs',  match:/gold\s*seal/i},
+  {key:'fabtest', name:'Fabric test',                group:'Test',              days:50,  src:'tests', match:/fabric/i},
+  {key:'gmttest', name:'Garment test',               group:'Test',              days:40,  src:'tests', match:/garment/i},
+  {key:'ppm',   name:'P.P meeting',                  group:'Production',        days:30,  src:'ppm'},
+];
+const PO_TASKS = [
+  {key:'tps',     name:'TPS submission', days:21},
+  {key:'packing', name:'Packing list',   days:5},
+];
+let TF = {q:'', show:'open'};
+const taskDays = t => (DB.settings.taskDays && DB.settings.taskDays[t.key]!=null) ? +DB.settings.taskDays[t.key] : t.days;
+function taskItem(style, key, po){ const r=DB.styleTasks?.[style]; if(!r) return {}; return (po ? r.po?.[po]?.[key] : r.tasks?.[key]) || {}; }
+function taskState(item, autoDue){
+  const due = item.due || autoDue || '';
+  if(item.done) return {st:'done', due, label:'Done'+(item.doneDate?' '+showDate(item.doneDate):'')};
+  if(!due) return {st:'nodate', due, label:'No date'};
+  const d = daysBetween(todayISO(), due);
+  if(d<0) return {st:'overdue', due, d, label:`Overdue ${-d}d`};
+  if(d<=7) return {st:'soon', due, d, label:d===0?'Due today':`Due in ${d}d`};
+  return {st:'later', due, d, label:`Due in ${d}d`};
+}
+const TASK_CHIP = {done:'green', overdue:'red', soon:'amber', later:'blue', nodate:'grey'};
+function styleGroups(show){
+  const by={}; Object.values(DB.orders).forEach(o=>{ if(o.status==='cancelled') return; (by[o.style]=by[o.style]||[]).push(o); });
+  return Object.entries(by).map(([style,lines])=>{
+    const open = lines.filter(o=>!isShipped(o));
+    const firstFF = open.map(o=>o.ff).filter(Boolean).sort()[0] || '';
+    return {style, lines, open, firstFF, desc:(lines[0].desc||'').replace(/\s+(BLACK|NAVY|RED|GREEN|BLUE|ROYAL BLUE|ROYAL|BURG|BURGUNDY|WHITE|GREY|PINK|KHAKI|MULTI)\b.*$/i,'')};
+  }).filter(g=> show==='all' || g.open.length).sort((a,b)=>(a.firstFF||'9').localeCompare(b.firstFF||'9'));
+}
+function taskHint(style, t){
+  const ns = normStyle(style), core = coreStyle(style);
+  const sameStyle = s => { const n=normStyle(s); return n.includes(ns) || (core.length>=4 && n.includes(core)); };
+  if(t.src==='subs'){
+    const hits = Object.values(DB.subs||{}).filter(s=>sameStyle(s.style) && t.match.test(s.item||'')).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+    if(hits.length){ const h=hits[0]; return {text:`${h.status} · sent ${showDate(h.date)}${h.received?' · reply '+showDate(h.received):''}`, done:h.status==='Approved', date:h.received||h.date}; }
+  }
+  if(t.src==='tests'){
+    const hits = Object.values(DB.tests||{}).filter(s=>sameStyle(s.style) && t.match.test(s.item||'')).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+    if(hits.length){ const h=hits[0]; return {text:`${h.status} · ${showDate(h.date)}${h.colour?' · '+h.colour:''}`, done:/pass/i.test(h.status), date:h.date}; }
+  }
+  if(t.src==='ppm'){
+    const d = Object.values(DB.orders).filter(o=>o.style===style).map(o=>o.fileHandover?.ppm).filter(Boolean).sort()[0];
+    if(d) return {text:`PPM date in Order Summary: ${showDate(d)}`, done:d<=todayISO(), date:d};
+  }
+  return null;
+}
+function styleTaskSummary(g){
+  let done=0, total=0, overdue=0, soon=0;
+  STYLE_TASKS.forEach(t=>{ const s=taskState(taskItem(g.style,t.key), g.firstFF?addDays(g.firstFF,-taskDays(t)):''); total++; if(s.st==='done') done++; if(s.st==='overdue') overdue++; if(s.st==='soon') soon++; });
+  poList(g).forEach(p=>PO_TASKS.forEach(t=>{ const s=taskState(taskItem(g.style,t.key,p.po), p.ff?addDays(p.ff,-taskDays(t)):''); total++; if(s.st==='done') done++; if(s.st==='overdue') overdue++; if(s.st==='soon') soon++; }));
+  return {done,total,overdue,soon};
+}
+function poList(g){
+  const src = TF.show==='all' ? g.lines : g.open;
+  const m={}; src.forEach(o=>{ const p=m[o.po]=m[o.po]||{po:o.po, colours:new Set(), ff:o.ff, units:0, shipped:true}; p.colours.add(o.colour); if(o.ff && (!p.ff || o.ff<p.ff)) p.ff=o.ff; p.units+=o.units||0; if(!isShipped(o)) p.shipped=false; });
+  return Object.values(m).sort((a,b)=>(a.ff||'9').localeCompare(b.ff||'9'));
+}
+function taskCell(style, t, po, autoDue, compact){
+  const item = taskItem(style, t.key, po); const s = taskState(item, autoDue); const P = po?`'${esc(po)}'`:'null';
+  const S = `'${esc(style)}'`, K = `'${t.key}'`;
+  return `<label class="tk" title="${esc(item.by?('Ticked by '+item.by):'')}"><input type="checkbox" ${item.done?'checked':''} onchange="toggleTask(${S},${K},${P},this.checked)"> <span class="chip ${TASK_CHIP[s.st]}">${esc(s.label)}</span></label>
+    ${compact?'':`<input type="date" class="tkdate" value="${esc(item.due||'')}" placeholder="${esc(autoDue)}" title="Due date (empty = ${autoDue?showDate(autoDue):'no FF date'})" onchange="setTask(${S},${K},${P},'due',this.value)">`}
+    ${compact?`<div class="small muted">due ${s.due?showDate(s.due):'—'}${item.due?'':' (auto)'}</div>`:''}`;
+}
+function vTasks(){
+  const groups = styleGroups(TF.show).filter(g=>!TF.q || [g.style,g.desc,...g.lines.map(o=>o.po)].join(' ').toLowerCase().includes(TF.q.toLowerCase()));
+  const sums = new Map(groups.map(g=>[g.style, styleTaskSummary(g)]));
+  const shown = TF.show==='attention' ? groups.filter(g=>{ const s=sums.get(g.style); return s.overdue||s.soon; }) : groups;
+  const tot = [...sums.values()].reduce((a,s)=>({o:a.o+s.overdue, s:a.s+s.soon, d:a.d+s.done, t:a.t+s.total}),{o:0,s:0,d:0,t:0});
+  return `<h2>Style tasks</h2><p class="sub">Tick each task when it is done. Due dates count back from the FF date (change the days in Settings, or set a date on any task). Grey hints come from your TNA file.</p>
+  <div class="kpis">
+    <div class="kpi red" onclick="TF.show='attention';render()"><div class="v">${tot.o}</div><div class="l">Overdue tasks</div></div>
+    <div class="kpi amber" onclick="TF.show='attention';render()"><div class="v">${tot.s}</div><div class="l">Due in the next 7 days</div></div>
+    <div class="kpi green"><div class="v">${tot.d} / ${tot.t}</div><div class="l">Tasks done</div></div>
+  </div>
+  <div class="row" style="margin-bottom:12px"><input type="search" placeholder="Search style or PO…" value="${esc(TF.q)}" oninput="TF.q=this.value;render();const i=document.querySelector('#main input[type=search]');i.focus();i.setSelectionRange(i.value.length,i.value.length)">
+    <select onchange="TF.show=this.value;render()">${[['open','Styles with open POs'],['attention','Needs attention (overdue / due in 7 days)'],['all','All styles, including shipped POs']].map(([v,l])=>`<option value="${v}" ${TF.show===v?'selected':''}>${l}</option>`).join('')}</select></div>
+  ${shown.length?shown.map(g=>{ const s=sums.get(g.style); const pos=poList(g); const pct=s.total?Math.round(s.done/s.total*100):0;
+    return `<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(g.style)} <span class="muted" style="font-weight:400">${esc(g.desc)}</span></h3>
+      <div class="row small"><span>First FF <b>${g.firstFF?showDate(g.firstFF):'—'}</b></span>${s.overdue?`<span class="chip red">${s.overdue} overdue</span>`:''}${s.soon?`<span class="chip amber">${s.soon} due soon</span>`:''}
+      <span class="bar" style="display:inline-block;width:90px;vertical-align:middle"><i style="width:${pct}%"></i></span> ${s.done}/${s.total}</div></div>
+    <div class="grid2" style="margin-top:10px">
+      <div style="overflow-x:auto"><table class="small"><thead><tr><th>Style task</th><th>Done / status</th><th>Due date</th><th>From TNA file</th></tr></thead><tbody>
+      ${STYLE_TASKS.map((t,i)=>{ const auto=g.firstFF?addDays(g.firstFF,-taskDays(t)):''; const h=taskHint(g.style,t); const item=taskItem(g.style,t.key);
+        const cell = taskCell(g.style,t,null,auto,false).split('<input type="date"');
+        return `${i===0||STYLE_TASKS[i-1].group!==t.group?`<tr><td colspan="4" class="muted" style="background:#fafbfc;font-weight:600">${t.group}</td></tr>`:''}
+        <tr><td>${t.name}</td><td>${cell[0]}</td><td>${cell[1]?'<input type="date"'+cell[1]:''}</td>
+        <td style="white-space:normal">${h?`<span class="muted">${esc(h.text)}</span>${h.done&&!item.done?` <a href="javascript:toggleTask('${esc(g.style)}','${t.key}',null,true,'${esc(h.date||'')}')">mark done</a>`:''}`:''}
+        <input class="tknote" placeholder="note" value="${esc(item.note||'')}" onchange="setTask('${esc(g.style)}','${t.key}',null,'note',this.value)"></td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div style="overflow-x:auto"><table class="small"><thead><tr><th>PO</th><th>FF</th>${PO_TASKS.map(t=>`<th>${t.name}</th>`).join('')}</tr></thead><tbody>
+      ${pos.length?pos.map(p=>`<tr><td><b>${esc(p.po)}</b><br><span class="muted">${esc([...p.colours].join(', '))}${p.shipped?' · shipped':''}</span></td><td>${showDate(p.ff)||'—'}</td>
+        ${PO_TASKS.map(t=>`<td>${taskCell(g.style,t,p.po,p.ff?addDays(p.ff,-taskDays(t)):'',true)}</td>`).join('')}</tr>`).join(''):'<tr><td colspan="4" class="muted">No open POs</td></tr>'}
+      </tbody></table></div>
+    </div></div>`; }).join(''):'<div class="card empty">No styles to show.</div>'}`;
+}
+function taskRec(style, po){
+  DB.styleTasks = DB.styleTasks || {};
+  const r = DB.styleTasks[style] = DB.styleTasks[style] || {style, tasks:{}, po:{}};
+  if(po){ r.po = r.po||{}; return r.po[po] = r.po[po] || {}; }
+  r.tasks = r.tasks||{}; return r.tasks;
+}
+function toggleTask(style, key, po, done, date){
+  const box = taskRec(style, po); const it = box[key] = box[key] || {};
+  it.done = !!done; it.doneDate = done ? (toISODate(date)||it.doneDate||todayISO()) : ''; it.by = ME?.name || ''; it.at = new Date().toISOString();
+  save(); render(); toast(done?'Marked done':'Marked not done');
+}
+function setTask(style, key, po, field, value){
+  const box = taskRec(style, po); const it = box[key] = box[key] || {};
+  it[field] = field==='due' ? (toISODate(value)||'') : String(value||'').slice(0,300); it.by = ME?.name || ''; it.at = new Date().toISOString();
+  save(); if(field==='due') render();
+}
+function todayTasksCard(){
+  const rows=[];
+  styleGroups('open').forEach(g=>{
+    STYLE_TASKS.forEach(t=>{ const s=taskState(taskItem(g.style,t.key), g.firstFF?addDays(g.firstFF,-taskDays(t)):''); if(s.st==='overdue'||s.st==='soon') rows.push({g, name:t.name, po:'', s}); });
+    poList(g).forEach(p=>PO_TASKS.forEach(t=>{ const s=taskState(taskItem(g.style,t.key,p.po), p.ff?addDays(p.ff,-taskDays(t)):''); if(s.st==='overdue'||s.st==='soon') rows.push({g, name:t.name, po:p.po, s}); }));
+  });
+  if(!rows.length) return '';
+  rows.sort((a,b)=>(a.s.due||'').localeCompare(b.s.due||''));
+  return `<div class="card"><h3>Style tasks due (${rows.length})</h3><table class="small"><thead><tr><th>Style</th><th>PO</th><th>Task</th><th>Due</th><th></th></tr></thead><tbody>
+    ${rows.slice(0,20).map(r=>`<tr><td>${esc(r.g.style)}</td><td>${esc(r.po)}</td><td>${esc(r.name)}</td><td>${showDate(r.s.due)}</td><td><span class="chip ${TASK_CHIP[r.s.st]}">${esc(r.s.label)}</span></td></tr>`).join('')}
+    </tbody></table>${rows.length>20?`<p class="small muted">and ${rows.length-20} more</p>`:''}<p class="small"><a href="#tasks" onclick="TF.show='attention';go('tasks');return false">Open the Style tasks checklist</a></p></div>`;
 }
 
 /* ================= View: Style wall ================= */
@@ -1283,6 +1418,9 @@ function vSettings(){
   ${f('amber','Warning: days before FF','Not booked within this many days')}
   ${f('inhouseBuffer','In-house buffer (days)','Warn when booked items are not in-house by red limit + this')}
   ${f('tolerance','Shipped tolerance (%)','A PO counts as shipped at this % of units')}
+  </div></div>
+  <div class="card"><h3>Style tasks: due days before FF</h3><p class="small muted">Used when a task has no due date of its own. Style tasks count back from the style's first open FF date; PO tasks from that PO's FF date.</p><div class="fields">
+  ${[...STYLE_TASKS,...PO_TASKS].map(t=>`<label>${t.name}<input type="number" value="${taskDays(t)}" onchange="DB.settings.taskDays=Object.assign({},DB.settings.taskDays,{${t.key}:+this.value});save();toast('Saved')"></label>`).join('')}
   </div></div>
   ${MODE==='online'?`
   <div class="card"><h3>My password</h3><div class="row">
