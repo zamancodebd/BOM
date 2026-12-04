@@ -46,7 +46,10 @@ tbody tr:hover{background:#f7f9fc}
 tr.click{cursor:pointer}
 .tablewrap{overflow:auto;border:1px solid var(--line);border-radius:8px;max-height:calc(100vh - 210px)}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--green)}
-.dot.red{background:var(--red)} .dot.amber{background:#f0b400} .dot.shipped{background:#9aa3b2} .dot.late{background:#7a1f1f}
+.dot.red{background:var(--red)} .dot.amber{background:#f0b400} .dot.shipped{background:#9aa3b2} .dot.late{background:#7a1f1f} .dot.cancelled{background:#d0d4db}
+.stsel{font-size:12px;padding:3px 4px;border-radius:12px;font-weight:600;border:1px solid #cfd4dd}
+.stsel.st-running{background:var(--blue-bg);color:var(--blue)} .stsel.st-hold{background:var(--amber-bg);color:var(--amber)}
+.stsel.st-shipped{background:var(--green-bg);color:var(--green)} .stsel.st-cancelled{background:var(--grey-bg);color:var(--muted);text-decoration:line-through}
 .chip{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap}
 .chip.pending{background:var(--red-bg);color:var(--red)}
 .chip.booked{background:var(--amber-bg);color:var(--amber)}
@@ -307,7 +310,7 @@ function hash(s){ let h=0; for(const c of s) h=(h*31+c.charCodeAt(0))|0; return 
 /* ================= Order logic ================= */
 function newAcc(){ const a={}; ACC.forEach(x=>a[x.key]={status:'na',code:'',ref:'',date:'',inDate:''}); return a; }
 function shippedQty(o){ return (o.ship||[]).reduce((s,x)=>s+(+x.qty||0),0); }
-function isShipped(o){ return o.units>0 && shippedQty(o) >= o.units*(DB.settings.tolerance/100); }
+function isShipped(o){ if(o.status==='shipped') return true; return o.units>0 && shippedQty(o) >= o.units*(DB.settings.tolerance/100); }
 function accSummary(o){
   let need=0, booked=0, inh=0; const notBooked=[], notIn=[];
   ACC.forEach(x=>{ const a=o.acc?.[x.key]; if(!a||a.status==='na') return; need++;
@@ -316,6 +319,7 @@ function accSummary(o){
 }
 function fabricState(o){ if(o.fabric?.override) return o.fabric.override; const f=fabricInfo(o); if(f) return f.status; return o.fabric?.status || 'pending'; }
 function alertOf(o){
+  if(o.status==='cancelled') return {level:'cancelled', reasons:['Cancelled']};
   if(isShipped(o)) return {level:'shipped', reasons:['Shipped']};
   const d = daysBetween(todayISO(), o.ff); const s = DB.settings; const a = accSummary(o); const fab = fabricState(o);
   const reasons=[]; let level='ok';
@@ -332,7 +336,7 @@ function alertOf(o){
   }
   return {level, reasons, days:d};
 }
-function openOrders(){ return Object.values(DB.orders).filter(o=>!isShipped(o)); }
+function openOrders(){ return Object.values(DB.orders).filter(o=>!isShipped(o) && o.status!=='cancelled'); }
 
 /* ================= Import: Order Summary Excel ================= */
 function readWB(file){ return file.arrayBuffer().then(b=>XLSX.read(b,{type:'array',cellDates:false})); }
@@ -426,7 +430,7 @@ function mergeOrders(list, source){
   list.forEach(n=>{
     const ex = DB.orders[n.id];
     if(!ex){ n.ship = n._shipQty ? [{date:'', qty:n._shipQty, note:'From '+source}] : []; delete n._shipQty; n.notes=''; n.created=new Date().toISOString(); DB.orders[n.id]=n; added++; return; }
-    const keep = {ship:ex.ship, notes:ex.notes, inspection:ex.inspection, created:ex.created, ffOriginal:ex.ffOriginal, delayReason:ex.delayReason};
+    const keep = {ship:ex.ship, status:ex.status, notes:ex.notes, inspection:ex.inspection, created:ex.created, ffOriginal:ex.ffOriginal, delayReason:ex.delayReason};
     if(ex.ff && n.ff && ex.ff!==n.ff && !ex.ffOriginal) keep.ffOriginal = ex.ff;
     if(!n.ff) n.ff = ex.ff;
     // Newest file wins for everything that file contains. A PO PDF has no accessory status, fabric or price,
@@ -745,7 +749,7 @@ function renderNav(){
 function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
 window.addEventListener('hashchange', ()=>{ const v=location.hash.slice(1); if(v && v!==VIEW){ VIEW=v; render(); } });
 
-function alertChip(a){ if(a.level==='shipped') return '<span class="chip grey">Shipped</span>'; if(a.level==='late') return '<span class="chip red">Past FF</span>'; if(a.level==='red') return '<span class="chip red">Red</span>'; if(a.level==='amber') return '<span class="chip amber">Warning</span>'; return '<span class="chip green">OK</span>'; }
+function alertChip(a){ if(a.level==='cancelled') return '<span class="chip grey">Cancelled</span>'; if(a.level==='shipped') return '<span class="chip grey">Shipped</span>'; if(a.level==='late') return '<span class="chip red">Past FF</span>'; if(a.level==='red') return '<span class="chip red">Red</span>'; if(a.level==='amber') return '<span class="chip amber">Warning</span>'; return '<span class="chip green">OK</span>'; }
 function daysCell(d){ if(d==null) return '<span class="muted">—</span>'; const s=DB.settings; const c = d<=s.red?'red':d<=s.amber?'amber':''; return `<span class="days ${c}">${d<0?d+' (late)':d}</span>`; }
 
 /* ================= View: Today ================= */
@@ -814,19 +818,21 @@ function filteredOrders(){
     if(F.alert==='red' && a.level!=='red') return false;
     if(F.alert==='amber' && a.level!=='amber') return false;
     if(F.alert==='late' && a.level!=='late') return false;
-    if(F.alert==='open' && a.level==='shipped') return false;
+    if(F.alert==='open' && (a.level==='shipped' || a.level==='cancelled')) return false;
+    if(F.alert==='hold' && o.status!=='hold') return false;
+    if(F.alert==='cancelled' && o.status!=='cancelled') return false;
     if(F.alert==='shipped' && a.level!=='shipped') return false;
     if(F.alert==='30' && !(a.days!=null && a.days>=0 && a.days<=30 && a.level!=='shipped')) return false;
     if(F.alert==='noff' && o.ff) return false;
     return true;
-  }).sort((x,y)=>{ const r={late:0,red:1,amber:2,ok:3,shipped:4}; return r[x.a.level]-r[y.a.level] || (x.o.ff||'9').localeCompare(y.o.ff||'9') || x.o.po.localeCompare(y.o.po); });
+  }).sort((x,y)=>{ const r={late:0,red:1,amber:2,ok:3,shipped:4,cancelled:5}; return r[x.a.level]-r[y.a.level] || (x.o.ff||'9').localeCompare(y.o.ff||'9') || x.o.po.localeCompare(y.o.po); });
 }
 function filterBar(){
   const styles=[...new Set(Object.values(DB.orders).map(o=>o.style))].sort();
   const months=[...new Set(Object.values(DB.orders).map(o=>(o.ff||'').slice(0,7)).filter(Boolean))].sort();
   return `<div class="row" style="margin-bottom:12px">
     <input type="search" placeholder="Search style, PO, colour, line code…" value="${esc(F.q)}" oninput="F.q=this.value;refreshList()">
-    <select onchange="F.alert=this.value;refreshList()">${[['','All'],['open','Not shipped'],['red','Red only'],['amber','Warnings only'],['late','Past FF, not shipped'],['30','FF in 30 days'],['noff','No FF date'],['shipped','Shipped']].map(([v,l])=>`<option value="${v}" ${F.alert===v?'selected':''}>${l}</option>`).join('')}</select>
+    <select onchange="F.alert=this.value;refreshList()">${[['','All'],['open','Not shipped'],['red','Red only'],['amber','Warnings only'],['late','Past FF, not shipped'],['hold','On hold'],['cancelled','Cancelled'],['30','FF in 30 days'],['noff','No FF date'],['shipped','Shipped']].map(([v,l])=>`<option value="${v}" ${F.alert===v?'selected':''}>${l}</option>`).join('')}</select>
     <select onchange="F.style=this.value;refreshList()"><option value="">All styles</option>${styles.map(s=>`<option ${F.style===s?'selected':''}>${esc(s)}</option>`).join('')}</select>
     <select onchange="F.month=this.value;refreshList()"><option value="">Any FF month</option>${months.map(m=>`<option value="${m}" ${F.month===m?'selected':''}>${showDate(m+'-01').slice(3)}</option>`).join('')}</select>
     <button class="btn" onclick="F={q:'',alert:'',style:'',month:''};render()">Clear</button>
@@ -838,12 +844,39 @@ function refreshList(){ const el=$('#list'); if(!el) return; el.innerHTML = VIEW
 function ordersTable(){
   const list=filteredOrders(); if(!list.length) return '<div class="card empty">No PO lines match.</div>';
   const tot = list.reduce((s,{o})=>s+(o.pcs||0),0);
-  return `<p class="small muted">${list.length} lines · ${fmt(tot)} pcs</p><div class="tablewrap"><table><thead><tr><th></th><th>Style</th><th>Description</th><th>PO</th><th>Colour</th><th>Pack</th><th class="num">Qty (units)</th><th class="num">Pcs</th><th>FF date</th><th class="num">Days</th><th>Accessories booked / in-house</th><th>Fabric</th><th class="num">Shipped</th></tr></thead><tbody>${
+  return `<p class="small muted">${list.length} lines · ${fmt(tot)} pcs · change Status and Fabric right in the table; click anywhere else on a row for full details</p><div class="tablewrap"><table><thead><tr><th></th><th>Status</th><th>Style</th><th>Description</th><th>PO</th><th>Colour</th><th>Pack</th><th class="num">Qty (units)</th><th class="num">Pcs</th><th>FF date</th><th class="num">Days</th><th>Accessories booked / in-house</th><th>Fabric</th><th class="num">Shipped</th></tr></thead><tbody>${
     list.map(({o,a})=>{ const s=accSummary(o); const sh=shippedQty(o);
-      return `<tr class="click" onclick="openOrder('${esc(o.id)}')" title="${esc(a.reasons.join(' · '))}"><td><span class="dot ${a.level}"></span></td><td>${esc(o.style)}</td><td>${esc(o.desc)}</td><td>${esc(o.po)}</td><td>${esc(o.colour)}</td><td>${esc(o.pack)}</td><td class="num">${fmt(o.units)}</td><td class="num">${fmt(o.pcs)}</td><td>${showDate(o.ff)||'<span class="chip red">add</span>'}</td><td class="num">${a.level==='shipped'?'':daysCell(a.days)}</td>
+      return `<tr class="click" onclick="openOrder('${esc(o.id)}')" title="${esc(a.reasons.join(' · '))}"><td><span class="dot ${a.level}"></span></td>
+      <td onclick="event.stopPropagation()">${statusSelect(o)}</td><td>${esc(o.style)}</td><td>${esc(o.desc)}</td><td>${esc(o.po)}</td><td>${esc(o.colour)}</td><td>${esc(o.pack)}</td><td class="num">${fmt(o.units)}</td><td class="num">${fmt(o.pcs)}</td><td>${showDate(o.ff)||'<span class="chip red">add</span>'}</td><td class="num">${a.level==='shipped'?'':daysCell(a.days)}</td>
       <td>${s.need?`<span class="chip ${s.booked===s.need?'green':'red'}">${s.booked}/${s.need} booked</span> <span class="chip ${s.inh===s.need?'green':'amber'}">${s.inh}/${s.need} in</span>`:'<span class="muted small">none listed</span>'}</td>
-      <td><span class="chip ${fabricState(o)}">${{pending:'Not booked',booked:'Booked',inhouse:'In-house',na:'N/A'}[fabricState(o)]}</span></td><td class="num">${sh?fmt(sh):''}</td></tr>`; }).join('')
+      <td onclick="event.stopPropagation()"><span class="chip ${fabricState(o)}" style="cursor:pointer" title="Click to change: Not booked → Booked → In-house → N/A" onclick="cycleFab('${esc(o.id)}')">${{pending:'Not booked',booked:'Booked',inhouse:'In-house',na:'N/A'}[fabricState(o)]}</span></td><td class="num">${sh?fmt(sh):''}</td></tr>`; }).join('')
   }</tbody></table></div>`;
+}
+const ORDER_STATUS = [['running','Running'],['hold','On hold'],['shipped','Shipped'],['cancelled','Cancelled']];
+function orderStatus(o){ if(o.status==='cancelled'||o.status==='hold') return o.status; return isShipped(o)?'shipped':'running'; }
+function statusSelect(o){
+  const st = orderStatus(o);
+  return `<select class="stsel st-${st}" onchange="setOrderStatus('${esc(o.id)}',this.value)">${ORDER_STATUS.map(([v,l])=>`<option value="${v}" ${st===v?'selected':''}>${l}</option>`).join('')}</select>`;
+}
+function setOrderStatus(id, v){
+  const o = DB.orders[id]; if(!o) return; const old = orderStatus(o); if(old===v) return;
+  o.history = o.history||[];
+  if(v==='shipped'){
+    const rem = (o.units||0) - shippedQty(o);
+    const d = prompt(`Ship date for ${o.po} ${o.colour} (${fmt(rem)} units)?`, (o.ff && o.ff<todayISO()) ? o.ff : todayISO());
+    if(d===null){ refreshList(); return; }
+    const date = toISODate(d) || todayISO();
+    if(rem>0){ o.ship = o.ship||[]; o.ship.push({date, qty:rem, note:'Marked shipped'}); }
+    o.status = 'shipped';
+  } else {
+    if(old==='shipped' && (o.ship||[]).some(s=>s.note==='Marked shipped')){
+      if(!confirm('Remove the shipment that was added when this PO was marked Shipped?')){ refreshList(); return; }
+      o.ship = (o.ship||[]).filter(s=>s.note!=='Marked shipped');
+    }
+    o.status = v==='running' ? '' : v;
+  }
+  o.history.unshift({t:new Date().toISOString(), what:`Status: ${ORDER_STATUS.find(x=>x[0]===old)[1]} → ${ORDER_STATUS.find(x=>x[0]===v)[1]}`});
+  save(); renderNav(); if(CUR===id) drawOrder(); refreshList(); toast('Status saved');
 }
 
 /* ================= Order drawer ================= */
@@ -866,6 +899,7 @@ function drawOrder(){
   <h2>${esc(o.style)} · ${esc(o.po)}</h2><p class="sub">${esc(o.desc)} · ${esc(o.colour)} · ${esc(o.pack)} · ${alertChip(a)} ${a.days!=null&&a.level!=='shipped'?`<b>${a.days}</b> days to FF`:''}</p>
   ${a.reasons.length && a.level!=='ok'?`<div class="card" style="border-color:${a.level==='red'?'var(--red)':'#f0b400'}">${a.reasons.map(esc).join('<br>')}</div>`:''}
   <div class="fields">
+    <label>Status${statusSelect(o)}</label>
     <label>FF date${o.ffOriginal&&o.ffOriginal!==o.ff?` <span class="small">(was ${showDate(o.ffOriginal)})</span>`:''}${inp('ff',o.ff,'date','FF date')}</label>
     ${o.ffOriginal&&o.ffOriginal!==o.ff?`<label>Delay reason${inp('delayReason',o.delayReason,'text','Delay reason')}</label>`:''}
     <label>Buyer${inp('buyer',o.buyer)}</label><label>Season${inp('season',o.season)}</label>
@@ -980,7 +1014,7 @@ function vStyles(){
 /* ================= View: Accessories board ================= */
 function vAcc(){ return `<h2>Accessories</h2><p class="sub">Click a status to move it on: Not booked → Booked → In-house → N/A. Open a row for codes and dates.</p>${filterBar()}<div id="list">${accTable()}</div>`; }
 function accTable(){
-  const list=filteredOrders().filter(x=>x.a.level!=='shipped'||F.alert==='shipped'); if(!list.length) return '<div class="card empty">No PO lines match.</div>';
+  const list=filteredOrders().filter(x=>(x.a.level!=='shipped'&&x.a.level!=='cancelled')||F.alert==='shipped'||F.alert==='cancelled'); if(!list.length) return '<div class="card empty">No PO lines match.</div>';
   const used=ACC.filter(x=>list.some(({o})=>o.acc?.[x.key]?.status && o.acc[x.key].status!=='na'));
   const lab={pending:'Not booked',booked:'Booked',inhouse:'In-house',na:'—'};
   return `<div class="tablewrap"><table class="accgrid small"><thead><tr><th>PO line</th><th>FF / days</th><th>Fabric</th>${used.map(x=>`<th>${x.name}</th>`).join('')}</tr></thead><tbody>${list.map(({o,a})=>`<tr>
@@ -1152,7 +1186,7 @@ function downloadBackup(){ const b=new Blob([JSON.stringify(DB)],{type:'applicat
 function exportExcel(){
   const rows=Object.values(DB.orders).sort((a,b)=>(a.ff||'').localeCompare(b.ff||'')).map(o=>{ const a=alertOf(o), r={Alert:a.level, Buyer:o.buyer, Season:o.season, Style:o.style, Description:o.desc, PO:o.po, 'FF date':o.ff, 'Days to FF':a.days, 'Line code':o.lineCode, Colour:o.colour, Pack:o.pack};
     SIZE_COLS.forEach(c=>r[c.key]=o.sizes?.[c.key]||''); Object.keys(o.sizes||{}).filter(k=>!SIZE_COLS.some(c=>c.key===k)).forEach(k=>r[k]=o.sizes[k]);
-    Object.assign(r,{'Total units':o.units,'Pcs per pack':o.pcsPerPack,'Total pcs':o.pcs,'FOB':o.fob,'Value':o.value,'Shipped units':shippedQty(o),'Fabric':fabricState(o)});
+    r.Status = ORDER_STATUS.find(x=>x[0]===orderStatus(o))[1]; Object.assign(r,{'Total units':o.units,'Pcs per pack':o.pcsPerPack,'Total pcs':o.pcs,'FOB':o.fob,'Value':o.value,'Shipped units':shippedQty(o),'Fabric':fabricState(o)});
     ACC.forEach(x=>r[x.name]=({na:'N/A',pending:'Not booked',booked:'Booked',inhouse:'In-house'})[o.acc?.[x.key]?.status||'na']);
     Object.assign(r,{'Inspection date':o.inspection?.date||'','Inspection result':o.inspection?.result||'', Notes:o.notes||'', 'Why alert':a.reasons.join('; ')}); return r; });
   const ws=XLSX.utils.json_to_sheet(rows); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Orders');
