@@ -92,6 +92,11 @@ button.danger{color:var(--red)}
 .loginbox{background:#fff;border-radius:12px;padding:26px 28px;width:min(380px,100%);display:flex;flex-direction:column;gap:12px}
 .loginbox label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .loginbox h2{margin:0}
+.saccgrid th.v{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;font-size:11px;padding:6px 2px;vertical-align:bottom}
+.saccgrid td.c{text-align:center;padding:4px 2px}
+.saccgrid td.c input{width:17px;height:17px;cursor:pointer}
+.saccgrid tr.unset td.c input{opacity:.55}
+.saccgrid td:first-child{position:sticky;left:0;background:#fff;z-index:1}
 .orline{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}.orline::before,.orline::after{content:'';flex:1;border-top:1px solid var(--line)}
 .tk{display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
 .tk input{width:18px;height:18px;cursor:pointer}
@@ -339,11 +344,20 @@ function hash(s){ let h=0; for(const c of s) h=(h*31+c.charCodeAt(0))|0; return 
 
 /* ================= Order logic ================= */
 function newAcc(){ const a={}; ACC.forEach(x=>a[x.key]={status:'na',code:'',ref:'',date:'',inDate:''}); return a; }
+// Which accessories a style uses (set on the Style accessories page). null = not set: follow the imported data.
+function styleAccSel(style){ const r=DB.styleTasks?.[style]; return r && Array.isArray(r.accessories) ? r.accessories : null; }
+// Status of one accessory for a PO line, after applying the style's list
+function accStatus(o, key){
+  const raw = o.acc?.[key]?.status || 'na'; const sel = styleAccSel(o.style);
+  if(!sel) return raw;
+  if(!sel.includes(key)) return 'na';
+  return raw==='na' ? 'pending' : raw;
+}
 function shippedQty(o){ return (o.ship||[]).reduce((s,x)=>s+(+x.qty||0),0); }
 function isShipped(o){ if(o.status==='shipped') return true; return o.units>0 && shippedQty(o) >= o.units*(DB.settings.tolerance/100); }
 function accSummary(o){
   let need=0, booked=0, inh=0; const notBooked=[], notIn=[];
-  ACC.forEach(x=>{ const a=o.acc?.[x.key]; if(!a||a.status==='na') return; need++;
+  ACC.forEach(x=>{ const st=accStatus(o,x.key); if(st==='na') return; const a={status:st}; need++;
     if(a.status==='pending') notBooked.push(x.name); else { booked++; if(a.status==='inhouse') inh++; else notIn.push(x.name);} });
   return {need, booked, inh, notBooked, notIn};
 }
@@ -761,7 +775,7 @@ async function parsePOPdf(file){ const lines = await pdfLines(await file.arrayBu
 
 /* ================= UI: navigation ================= */
 const VIEWS = [
-  ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['tasks','Style tasks'],['acc','Accessories'],['fabric','Fabric'],['subs','Samples & trims'],
+  ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['tasks','Style tasks'],['styleacc','Style accessories'],['acc','Accessories'],['fabric','Fabric'],['subs','Samples & trims'],
   ['tests','Tests'],['ship','Inspection & shipment'],['import','Import / export'],['settings','Settings']
 ];
 let VIEW = location.hash.slice(1) || 'today';
@@ -776,7 +790,7 @@ function renderNav(){
       : `<div class="foot">${Object.keys(DB.orders).length} PO lines saved<br>Data is kept in this browser</div>`);
   if(MODE==='online') setSync(SYNC.state, SYNC.error);
 }
-function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, tasks:vTasks, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
+function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, tasks:vTasks, styleacc:vStyleAcc, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
 window.addEventListener('hashchange', ()=>{ const v=location.hash.slice(1); if(v && v!==VIEW){ VIEW=v; render(); } });
 
 function alertChip(a){ if(a.level==='cancelled') return '<span class="chip grey">Cancelled</span>'; if(a.level==='shipped') return '<span class="chip grey">Shipped</span>'; if(a.level==='late') return '<span class="chip red">Past FF</span>'; if(a.level==='red') return '<span class="chip red">Red</span>'; if(a.level==='amber') return '<span class="chip amber">Warning</span>'; return '<span class="chip green">OK</span>'; }
@@ -943,7 +957,8 @@ function drawOrder(){
   ${o.perCarton&&Object.keys(o.perCarton).length?`<tr class="small muted">${sizes.map(([k])=>`<td class="num">${o.perCarton[k]?o.perCarton[k]+'/ctn':''}</td>`).join('')}<td></td><td></td><td></td></tr>`:''}</tbody></table></div>
   <h3>Accessories</h3>
   <table class="small" style="margin-bottom:14px"><thead><tr><th>Item</th><th>Status</th><th>Code</th><th>Booking ref / BO</th><th>Booking date</th><th>In-house date</th></tr></thead><tbody>
-  ${ACC.map(x=>{ const v=o.acc?.[x.key]||{status:'na'}; return `<tr><td>${x.name}</td><td><select onchange="upd('acc.${x.key}.status',this.value,'${x.name} status')">${['na','pending','booked','inhouse'].map(s=>`<option value="${s}" ${v.status===s?'selected':''}>${{na:'N/A',pending:'Not booked',booked:'Booked',inhouse:'In-house'}[s]}</option>`).join('')}</select></td>
+  ${styleAccSel(o.style)?`<tr><td colspan="6" class="muted">This style uses ${styleAccSel(o.style).length} accessories (set on the <a href="#styleacc" onclick="closeDrawer();go('styleacc');return false">Style accessories</a> page). Items not used are hidden.</td></tr>`:''}
+  ${ACC.filter(x=>!styleAccSel(o.style)||styleAccSel(o.style).includes(x.key)).map(x=>{ const v=Object.assign({},o.acc?.[x.key]||{},{status:accStatus(o,x.key)}); return `<tr><td>${x.name}</td><td><select onchange="upd('acc.${x.key}.status',this.value,'${x.name} status')">${['na','pending','booked','inhouse'].map(s=>`<option value="${s}" ${v.status===s?'selected':''}>${{na:'N/A',pending:'Not booked',booked:'Booked',inhouse:'In-house'}[s]}</option>`).join('')}</select></td>
     <td>${inp(`acc.${x.key}.code`,v.code,'text',x.name+' code')}</td><td>${inp(`acc.${x.key}.ref`,v.ref,'text',x.name+' ref')}</td><td>${inp(`acc.${x.key}.date`,toISODate(v.date)||'','date',x.name+' booking date')}</td><td>${inp(`acc.${x.key}.inDate`,v.inDate,'date',x.name+' in-house date')}</td></tr>`; }).join('')}
   </tbody></table>
   <h3>Fabric</h3>
@@ -1157,6 +1172,51 @@ function todayTasksCard(){
     </tbody></table>${rows.length>20?`<p class="small muted">and ${rows.length-20} more</p>`:''}<p class="small"><a href="#tasks" onclick="TF.show='attention';go('tasks');return false">Open the Style tasks checklist</a></p></div>`;
 }
 
+/* ================= View: Style accessories (which items each style uses) ================= */
+let SAF = {q:'', show:'open'};
+function suggestedAcc(style){
+  const lines = Object.values(DB.orders).filter(o=>o.style===style);
+  return ACC.filter(x=>lines.some(o=>(o.acc?.[x.key]?.status||'na')!=='na')).map(x=>x.key);
+}
+function vStyleAcc(){
+  const by={}; Object.values(DB.orders).forEach(o=>{ if(o.status==='cancelled') return; (by[o.style]=by[o.style]||[]).push(o); });
+  let styles = Object.entries(by).map(([style,lines])=>({style, lines, open:lines.filter(o=>!isShipped(o)).length, desc:(lines[0].desc||'').replace(/\s+(BLACK|NAVY|RED|GREEN|BLUE|ROYAL BLUE|ROYAL|BURG|BURGUNDY|WHITE|GREY|PINK|KHAKI|MULTI)\b.*$/i,'')}));
+  if(SAF.show==='open') styles = styles.filter(x=>x.open);
+  if(SAF.show==='unset') styles = styles.filter(x=>!styleAccSel(x.style));
+  if(SAF.q) styles = styles.filter(x=>(x.style+' '+x.desc).toLowerCase().includes(SAF.q.toLowerCase()));
+  styles.sort((a,b)=>a.style.localeCompare(b.style));
+  const unsetCount = Object.keys(by).filter(st=>!styleAccSel(st)).length;
+  const setStyles = Object.keys(by).filter(st=>styleAccSel(st)).sort();
+  return `<h2>Style accessories</h2><p class="sub">Tick the accessories each style really uses. Alerts then only look at those items: nothing else can raise a warning, and a ticked item must be booked even if the Order Summary left it blank.</p>
+  <div class="card small"><b>Not set yet</b> (faded ticks) = the style follows your Order Summary: an item counts when any of its POs has data for it. Click any box to save the style's own list, starting from those ticks.
+    ${unsetCount && canEdit()?`<p style="margin:8px 0 0"><button class="btn rohide" onclick="saveAllSuggested()">Save the suggested list for all ${unsetCount} styles not set yet</button></p>`:''}</div>
+  <div class="row" style="margin-bottom:12px"><input type="search" placeholder="Search style…" value="${esc(SAF.q)}" oninput="SAF.q=this.value;render();const i=document.querySelector('#main input[type=search]');i.focus();i.setSelectionRange(i.value.length,i.value.length)">
+    <select onchange="SAF.show=this.value;render()">${[['open','Styles with open POs'],['unset','Not set yet'],['all','All styles']].map(([v,l])=>`<option value="${v}" ${SAF.show===v?'selected':''}>${l}</option>`).join('')}</select></div>
+  ${styles.length?`<div class="tablewrap"><table class="saccgrid small"><thead><tr><th>Style</th>${ACC.map(x=>`<th class="v">${x.name}</th>`).join('')}<th>Items</th><th></th></tr></thead><tbody>
+  ${styles.map(g=>{ const sel=styleAccSel(g.style); const list=sel||suggestedAcc(g.style); const S=esc(g.style);
+    return `<tr class="${sel?'':'unset'}"><td><b>${S}</b><br><span class="muted">${esc(g.desc)} · ${g.open} open PO line${g.open===1?'':'s'}</span><br>${sel?'<span class="chip green">Set</span>':'<span class="chip grey">Not set</span>'}</td>
+      ${ACC.map(x=>`<td class="c"><input type="checkbox" title="${esc(x.name)}" ${list.includes(x.key)?'checked':''} onchange="setStyleAcc('${S}','${x.key}',this.checked)"></td>`).join('')}
+      <td class="num">${list.length}</td>
+      <td class="rohide">${sel?`<button class="btn" onclick="clearStyleAcc('${S}')" title="Go back to following the Order Summary">Reset</button>`:''}
+        ${setStyles.filter(x=>x!==g.style).length?`<select onchange="if(this.value)copyStyleAcc(this.value,'${S}')"><option value="">Copy from…</option>${setStyles.filter(x=>x!==g.style).map(x=>`<option>${esc(x)}</option>`).join('')}</select>`:''}</td></tr>`; }).join('')}
+  </tbody></table></div>`:'<div class="card empty">No styles to show.</div>'}`;
+}
+function styleRecFor(style){ DB.styleTasks = DB.styleTasks||{}; return DB.styleTasks[style] = DB.styleTasks[style] || {style, tasks:{}, po:{}}; }
+function setStyleAcc(style, key, on){
+  const r = styleRecFor(style); const list = new Set(Array.isArray(r.accessories) ? r.accessories : suggestedAcc(style));
+  on ? list.add(key) : list.delete(key);
+  r.accessories = ACC.map(x=>x.key).filter(k=>list.has(k)); r.accBy = ME?.name||''; r.accAt = new Date().toISOString();
+  save(); render(); toast(`${style}: ${ACC.find(x=>x.key===key).name} ${on?'added':'removed'}`);
+}
+function clearStyleAcc(style){ if(!confirm(`Stop using a fixed accessory list for ${style}? It will follow the Order Summary again.`)) return; const r=styleRecFor(style); delete r.accessories; save(); render(); }
+function copyStyleAcc(from, to){ const src=styleAccSel(from); if(!src) return; const r=styleRecFor(to); r.accessories=[...src]; r.accBy=ME?.name||''; r.accAt=new Date().toISOString(); save(); render(); toast(`Copied ${from} → ${to}`); }
+function saveAllSuggested(){
+  const styles=[...new Set(Object.values(DB.orders).map(o=>o.style))].filter(st=>!styleAccSel(st));
+  if(!confirm(`Save the suggested accessory list for ${styles.length} styles? You can change any of them afterwards.`)) return;
+  styles.forEach(st=>{ const r=styleRecFor(st); r.accessories=suggestedAcc(st); r.accBy=ME?.name||''; r.accAt=new Date().toISOString(); });
+  save(); render(); toast(`Saved ${styles.length} styles`);
+}
+
 /* ================= View: Style wall ================= */
 function vStyles(){
   const by={}; Object.values(DB.orders).forEach(o=>{ (by[o.style]=by[o.style]||[]).push(o); });
@@ -1176,15 +1236,15 @@ function vStyles(){
 function vAcc(){ return `<h2>Accessories</h2><p class="sub">Click a status to move it on: Not booked → Booked → In-house → N/A. Open a row for codes and dates.</p>${filterBar()}<div id="list">${accTable()}</div>`; }
 function accTable(){
   const list=filteredOrders().filter(x=>(x.a.level!=='shipped'&&x.a.level!=='cancelled')||F.alert==='shipped'||F.alert==='cancelled'); if(!list.length) return '<div class="card empty">No PO lines match.</div>';
-  const used=ACC.filter(x=>list.some(({o})=>o.acc?.[x.key]?.status && o.acc[x.key].status!=='na'));
+  const used=ACC.filter(x=>list.some(({o})=>accStatus(o,x.key)!=='na'));
   const lab={pending:'Not booked',booked:'Booked',inhouse:'In-house',na:'—'};
   return `<div class="tablewrap"><table class="accgrid small"><thead><tr><th>PO line</th><th>FF / days</th><th>Fabric</th>${used.map(x=>`<th>${x.name}</th>`).join('')}</tr></thead><tbody>${list.map(({o,a})=>`<tr>
     <td class="click" onclick="openOrder('${esc(o.id)}')"><span class="dot ${a.level}"></span> <b>${esc(o.style)}</b> ${esc(o.po)}<br><span class="muted">${esc(o.colour)} ${esc(o.pack)}</span></td><td>${showDate(o.ff)}<br>${daysCell(a.days)}</td>
     <td><span class="chip ${fabricState(o)}" onclick="cycleFab('${esc(o.id)}')">${lab[fabricState(o)]}</span></td>
-    ${used.map(x=>{ const s=o.acc?.[x.key]?.status||'na'; return `<td><span class="chip ${s}" title="${esc((o.acc[x.key].code||'')+' '+(o.acc[x.key].ref||''))}" onclick="cycleAcc('${esc(o.id)}','${x.key}')">${lab[s]}</span></td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
+    ${used.map(x=>{ const s=accStatus(o,x.key); const a=o.acc?.[x.key]||{}; return `<td><span class="chip ${s}" title="${esc((a.code||'')+' '+(a.ref||''))}" onclick="cycleAcc('${esc(o.id)}','${x.key}')">${lab[s]}</span></td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 const NEXT={pending:'booked',booked:'inhouse',inhouse:'na',na:'pending'};
-function cycleAcc(id,k){ const o=DB.orders[id]; const a=o.acc[k]; const old=a.status; a.status=NEXT[old]; a.manual=true; if(a.status==='inhouse'&&!a.inDate) a.inDate=todayISO(); if(a.status==='booked'&&!a.date) a.date=todayISO();
+function cycleAcc(id,k){ const o=DB.orders[id]; o.acc=o.acc||newAcc(); const a=o.acc[k]=o.acc[k]||{status:'na'}; const old=accStatus(o,k); const sel=styleAccSel(o.style); let nx=NEXT[old]; if(nx==='na'&&sel&&sel.includes(k)) nx='pending'; a.status=nx; a.manual=true; if(a.status==='inhouse'&&!a.inDate) a.inDate=todayISO(); if(a.status==='booked'&&!a.date) a.date=todayISO();
   o.history=o.history||[]; o.history.unshift({t:new Date().toISOString(), what:`${ACC.find(x=>x.key===k).name}: ${old} → ${a.status}`}); save(); refreshList(); renderNav(); }
 function cycleFab(id){ const o=DB.orders[id]; o.fabric=o.fabric||{}; const old=fabricState(o); o.fabric.override=NEXT[old]; o.fabric.status=NEXT[old]; o.history=o.history||[]; o.history.unshift({t:new Date().toISOString(), what:`Fabric: ${old} → ${o.fabric.status}`}); save(); refreshList(); renderNav(); }
 
@@ -1348,7 +1408,7 @@ function exportExcel(){
   const rows=Object.values(DB.orders).sort((a,b)=>(a.ff||'').localeCompare(b.ff||'')).map(o=>{ const a=alertOf(o), r={Alert:a.level, Buyer:o.buyer, Season:o.season, Style:o.style, Description:o.desc, PO:o.po, 'FF date':o.ff, 'Days to FF':a.days, 'Line code':o.lineCode, Colour:o.colour, Pack:o.pack};
     SIZE_COLS.forEach(c=>r[c.key]=o.sizes?.[c.key]||''); Object.keys(o.sizes||{}).filter(k=>!SIZE_COLS.some(c=>c.key===k)).forEach(k=>r[k]=o.sizes[k]);
     r.Status = ORDER_STATUS.find(x=>x[0]===orderStatus(o))[1]; Object.assign(r,{'Total units':o.units,'Pcs per pack':o.pcsPerPack,'Total pcs':o.pcs,'FOB':o.fob,'Value':o.value,'Shipped units':shippedQty(o),'Fabric':fabricState(o)});
-    ACC.forEach(x=>r[x.name]=({na:'N/A',pending:'Not booked',booked:'Booked',inhouse:'In-house'})[o.acc?.[x.key]?.status||'na']);
+    ACC.forEach(x=>r[x.name]=({na:'N/A',pending:'Not booked',booked:'Booked',inhouse:'In-house'})[accStatus(o,x.key)]);
     Object.assign(r,{'Inspection date':o.inspection?.date||'','Inspection result':o.inspection?.result||'', Notes:o.notes||'', 'Why alert':a.reasons.join('; ')}); return r; });
   const ws=XLSX.utils.json_to_sheet(rows); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Orders');
   const subs=Object.values(DB.subs); if(subs.length) XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(subs.map(({id,manual,...s})=>s)),'Samples & trims');
@@ -1369,7 +1429,7 @@ function aiRows(scope){
     return true;
   }).map(o=>{
     const f = fabricInfo(o); const a = alertOf(o);
-    const acc = ACC.filter(x=>o.acc?.[x.key] && o.acc[x.key].status!=='na').map(x=>`${x.key}:${o.acc[x.key].status}`).join(',');
+    const acc = ACC.filter(x=>accStatus(o,x.key)!=='na').map(x=>`${x.key}:${accStatus(o,x.key)}`).join(',');
     const r = {id:o.id, style:o.style, desc:o.desc, po:o.po, colour:o.colour, pack:o.pack, ff:o.ff||'', units:o.units, pcsPerPack:o.pcsPerPack,
       sizeSum:Object.values(o.sizes||{}).reduce((s,v)=>s+(+v||0),0), acc, fabric:fabricState(o)+(f&&f.pct!=null?` ${f.pct}%`:''), shipped:shippedQty(o), alert:a.level};
     if(o.notes) r.notes = String(o.notes).slice(0,200);
