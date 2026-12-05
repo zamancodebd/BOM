@@ -2044,7 +2044,7 @@ function vAI(){
   const n = aiRows(AI.scope).length;
   const scopeSel = `<select class="rw" style="pointer-events:auto;background:#fff" onchange="AI.scope=this.value;render()">
       ${[['open','All open POs'],['60','FF in the next 60 days'],['all','All POs, including shipped'],...styles.map(s=>['style:'+s,'Style '+s])].map(([v,l])=>`<option value="${esc(v)}" ${AI.scope===v?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
-  return `<h2>AI assistant</h2><p class="sub">Chat with Claude about your orders, or let it check your data for mistakes. It only suggests — nothing changes until you press Apply. Each message costs a few US cents on your Anthropic account.</p>
+  return `<h2>AI assistant</h2><p class="sub">Chat with the AI (Google Gemini) about your orders, or let it check your data for mistakes. It only suggests — nothing changes until you press Apply.</p>
   <div class="row" style="margin-bottom:12px"><div class="tabs" style="margin:0"><button class="${AI.tab==='chat'?'on':''}" onclick="AI.tab='chat';render()">💬 Chat</button><button class="${AI.tab==='check'?'on':''}" onclick="AI.tab='check';render()">🔎 Check my data</button></div>
     <span class="small muted">Looks at:</span> ${scopeSel} <span class="small muted">${n} PO lines</span></div>
   ${AI.error?`<div class="card" style="border-color:var(--red)">${esc(AI.error)}</div>`:''}
@@ -2053,7 +2053,7 @@ function vAI(){
 function aiCheckHTML(){
   const C = AI.check; const sev = {high:'red', medium:'amber', low:'grey'};
   return `<div class="card"><h3>Check my data</h3>
-    <p class="small muted">Claude reviews the PO lines selected above and lists problems with a suggested fix for each.</p>
+    <p class="small muted">The AI reviews the PO lines selected above and lists problems with a suggested fix for each.</p>
     <button class="btn primary rohide" ${AI.busy?'disabled':''} onclick="runAI('check')">${AI.busy==='check'?'Checking… (up to a minute)':'Check my data'}</button>
     ${C?`<p style="margin-top:12px">${esc(C.summary)}</p>
       ${C.issues.length?`<div class="tablewrap" style="max-height:560px"><table class="small"><thead><tr><th>Priority</th><th>PO line</th><th>Problem</th><th>What to do</th><th>Suggested fix</th><th></th></tr></thead><tbody>
@@ -2072,7 +2072,7 @@ function aiChatHTML(){
   const chips = !AI.chat.length ? AI_STARTERS : (last && last.role==='assistant' && last.followUps ? last.followUps : []);
   return `<div class="card chatcard">
     <div class="chatlog" id="chatLog">
-      ${!AI.chat.length?`<div class="chatempty"><b>Ask anything about your orders.</b><br>Claude remembers the conversation, so you can ask follow-ups like “and which of those are navy?”.</div>`:''}
+      ${!AI.chat.length?`<div class="chatempty"><b>Ask anything about your orders.</b><br>The AI remembers the conversation, so you can ask follow-ups like “and which of those are navy?”.</div>`:''}
       ${AI.chat.map((m,i)=>m.role==='user'
         ? `<div class="msg me"><div class="bub">${esc(m.text).replace(/\n/g,'<br>')}</div></div>`
         : `<div class="msg ai"><div class="av">AI</div><div class="bub ${m.error?'err':''}">${m.error?esc(m.text):aiText(m.text)}
@@ -2083,7 +2083,7 @@ function aiChatHTML(){
     ${chips.length && !AI.busy?`<div class="chips">${chips.map(c=>`<button class="chipq rw" onclick="sendChat(${esc(JSON.stringify(c))})">${esc(c)}</button>`).join('')}</div>`:''}
     <div class="chatin"><textarea class="rw" id="aiQ" rows="1" placeholder="Type a message…  (Enter to send, Shift+Enter for a new line)" oninput="AI.question=this.value;this.style.height='auto';this.style.height=Math.min(this.scrollHeight,160)+'px'" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat();}">${esc(AI.question)}</textarea>
       <button class="btn primary rw" ${AI.busy?'disabled':''} onclick="sendChat()">Send</button></div>
-    <div class="row small muted" style="justify-content:space-between;margin-top:6px"><span>Claude sees the PO lines selected above. Answers can be wrong — check before acting.</span>
+    <div class="row small muted" style="justify-content:space-between;margin-top:6px"><span>The AI sees the PO lines selected above. Answers can be wrong — check before acting.</span>
       ${AI.chat.length?`<a href="javascript:newChat()">New chat</a>`:''}</div>
   </div>`;
 }

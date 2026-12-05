@@ -1,9 +1,17 @@
 // POST /api/ai  { mode: 'check' | 'ask', question?, rows: [...compact PO lines...], extra?: {...} }
-// Calls Claude to review the data or answer a question. It never changes data itself:
+// Calls Google Gemini (or Claude, if that key is set instead) to review the data or answer a question. It never changes data itself:
 // the dashboard shows the suggestions and the user applies the ones they agree with.
 const L = require('./_lib');
-const AnthropicMod = require('@anthropic-ai/sdk');
-const Anthropic = AnthropicMod.default || AnthropicMod.Anthropic || AnthropicMod;
+// Provider: Google Gemini when GEMINI_API_KEY is set (default), otherwise Claude when ANTHROPIC_API_KEY is set.
+// AI_PROVIDER=gemini|claude forces one. GEMINI_MODEL picks the Gemini model (default below).
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+function provider() {
+  const f = String(process.env.AI_PROVIDER || '').toLowerCase();
+  if (f === 'gemini' || f === 'claude') return f;
+  if (process.env.GEMINI_API_KEY) return 'gemini';
+  if (process.env.ANTHROPIC_API_KEY) return 'claude';
+  return '';
+}
 
 const MODEL = 'claude-opus-5-5';
 const DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT || 60);   // requests per user per day, protects the bill
@@ -72,7 +80,10 @@ module.exports = L.handler(async (req, res) => {
   const b = L.body(req);
   const mode = b.mode === 'ask' ? 'ask' : 'check';
   const me = await L.requireUser(req, mode === 'check' ? ['owner', 'editor'] : null);
-  if (!process.env.ANTHROPIC_API_KEY) throw L.httpError(500, 'ANTHROPIC_API_KEY is not set. Add it in Vercel → Project → Settings → Environment Variables, then redeploy.');
+  const prov = provider();
+  if (!prov) throw L.httpError(500, 'No AI key is set. Add GEMINI_API_KEY (from aistudio.google.com) in Vercel → Project → Settings → Environment Variables, then redeploy.');
+  if (prov === 'gemini' && !process.env.GEMINI_API_KEY) throw L.httpError(500, 'GEMINI_API_KEY is not set in Vercel. Add it, then redeploy.');
+  if (prov === 'claude' && !process.env.ANTHROPIC_API_KEY) throw L.httpError(500, 'ANTHROPIC_API_KEY is not set in Vercel. Add it, then redeploy.');
   const rows = Array.isArray(b.rows) ? b.rows.slice(0, 600) : [];
   if (!rows.length) throw L.httpError(400, 'No PO lines to look at');
   const question = String(b.question || '').slice(0, 2000);
@@ -89,34 +100,97 @@ module.exports = L.handler(async (req, res) => {
     : question;
 
   // Build the conversation: the data goes once, at the start; then the turns alternate user / assistant.
-  let messages;
-  if (mode === 'check') {
-    messages = [{ role: 'user', content: [ { type: 'text', text: '<data>\n' + data + '\n</data>' }, { type: 'text', text: task } ] }];
-  } else {
-    const turns = [];
+  let turns = [];
+  if (mode === 'ask') {
     for (const t of history) {
       if (!turns.length && t.role !== 'user') continue;
       if (turns.length && turns[turns.length - 1].role === t.role) turns[turns.length - 1].text += '\n\n' + t.text;
       else turns.push({ ...t });
     }
     if (turns.length && turns[turns.length - 1].role === 'user') turns.pop();   // the new question follows an assistant reply
-    turns.push({ role: 'user', text: task });
-    messages = turns.map((t, i) => i === 0
-      ? { role: 'user', content: [ { type: 'text', text: '<data>\n' + data + '\n</data>' }, { type: 'text', text: t.text } ] }
-      : { role: t.role, content: t.text });
   }
+  turns.push({ role: 'user', text: task });
+  const dataBlock = '<data>\n' + data + '\n</data>';
+  const system = SYSTEM + (mode === 'ask' ? '\n\nThis is a chat. Reply to the latest message and use the earlier messages for context (e.g. "those POs", "and for navy?"). The data block at the start is the current state of the PO lines. If a question is unclear, give your best answer and say what you assumed, or ask one short question back.' : '')
+    + '\n\nAlways reply with JSON that matches the given schema.';
+  const schema = mode === 'check' ? CHECK_SCHEMA : ASK_SCHEMA;
 
-  const client = new Anthropic();   // reads ANTHROPIC_API_KEY
+  const r = prov === 'gemini'
+    ? await callGemini({ system, turns, dataBlock, schema })
+    : await callClaude({ system, turns, dataBlock, schema, mode });
+
+  let out;
+  try { out = JSON.parse(r.text); } catch (e) { throw L.httpError(502, 'The AI answer could not be read. Please try again.'); }
+  if (mode === 'ask') { out.orderIds = Array.isArray(out.orderIds) ? out.orderIds : []; out.followUps = Array.isArray(out.followUps) ? out.followUps.slice(0, 3) : []; out.answer = String(out.answer || ''); }
+  if (mode === 'check') { out.issues = Array.isArray(out.issues) ? out.issues : []; out.summary = String(out.summary || ''); }
+
+  await (await L.db()).collection('audit').insertOne({ t: new Date(), user: me.username, ai: mode, provider: prov, model: r.model, rows: rows.length, tokens: r.tokens });
+  return res.status(200).json({ mode, ...out, model: r.model });
+});
+
+// ---------- Google Gemini ----------
+let geminiModelCache = null;
+async function callGemini({ system, turns, dataBlock, schema }) {
+  const { GoogleGenAI } = require('@google/genai');
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const contents = turns.map((t, i) => ({ role: t.role === 'assistant' ? 'model' : 'user', parts: [{ text: i === 0 ? dataBlock + '\n\n' + t.text : t.text }] }));
+  // Gemini accepts a subset of JSON Schema: drop keywords it may not support
+  const clean = v => Array.isArray(v) ? v.map(clean) : (v && typeof v === 'object') ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'additionalProperties').map(([k, x]) => [k, clean(x)])) : v;
+  const config = { systemInstruction: system, responseMimeType: 'application/json', responseJsonSchema: clean(schema), maxOutputTokens: 16000 };
+  const run = model => ai.models.generateContent({ model, contents, config });
+  let model = geminiModelCache || GEMINI_MODEL, resp;
+  try {
+    try { resp = await run(model); }
+    catch (e) {
+      // The default model name may change over time: if it is not found, pick the newest "flash" model this key can use.
+      if ((e.status === 404 || /not found/i.test(e.message || '')) && !process.env.GEMINI_MODEL) {
+        model = await pickGeminiModel(ai); geminiModelCache = model; resp = await run(model);
+      } else throw e;
+    }
+  } catch (e) {
+    const st = e.status || 0, m = String(e.message || e);
+    if (st === 400 && /api key|API_KEY/i.test(m)) throw L.httpError(500, 'The GEMINI_API_KEY in Vercel is not valid. Create a new key at aistudio.google.com → Get API key, put it in Vercel, then redeploy.');
+    if (st === 401 || st === 403) throw L.httpError(500, 'The GEMINI_API_KEY in Vercel was refused (' + st + '). Check the key at aistudio.google.com, then redeploy.');
+    if (st === 429) throw L.httpError(429, 'Gemini says the limit is reached (too many requests or free quota used up). Wait a minute and try again, or check your quota at aistudio.google.com.');
+    if (st >= 500) throw L.httpError(502, 'Gemini is having trouble right now. Please try again in a minute.');
+    throw L.httpError(502, 'Gemini error: ' + m.slice(0, 300));
+  }
+  const cand = resp.candidates && resp.candidates[0];
+  const finish = cand && cand.finishReason;
+  if (finish === 'MAX_TOKENS') throw L.httpError(422, 'The answer was too long. Try a smaller selection (for example one style or one month).');
+  if (finish && /SAFETY|BLOCKLIST|PROHIBITED|RECITATION/.test(finish)) throw L.httpError(422, 'Gemini declined this request. Try rephrasing the question.');
+  const text = resp.text || '';
+  if (!text) throw L.httpError(502, 'Gemini returned an empty answer. Please try again.');
+  const u = resp.usageMetadata || {};
+  return { text, model, tokens: { in: u.promptTokenCount, out: u.candidatesTokenCount } };
+}
+async function pickGeminiModel(ai) {
+  const names = [];
+  const pager = await ai.models.list();
+  for await (const m of pager) {
+    const n = String(m.name || '').replace(/^models\//, '');
+    if ((m.supportedActions || []).includes('generateContent') && /flash/i.test(n) && !/image|tts|audio|live|lite|preview|exp/i.test(n)) names.push(n);
+  }
+  if (!names.length) throw L.httpError(502, 'No Gemini model is available for this key. Set GEMINI_MODEL in Vercel (e.g. the model name shown in aistudio.google.com).');
+  const ver = n => (n.match(/gemini-(\d+(?:\.\d+)?)/) || [0, 0])[1] * 1;
+  names.sort((a, b) => ver(b) - ver(a) || a.length - b.length);
+  return names[0];
+}
+
+// ---------- Anthropic Claude (used when ANTHROPIC_API_KEY is set instead) ----------
+async function callClaude({ system, turns, dataBlock, schema, mode }) {
+  const AnthropicMod = require('@anthropic-ai/sdk');
+  const Anthropic = AnthropicMod.default || AnthropicMod.Anthropic || AnthropicMod;
+  const client = new Anthropic();
+  const messages = turns.map((t, i) => i === 0
+    ? { role: 'user', content: [ { type: 'text', text: dataBlock }, { type: 'text', text: t.text } ] }
+    : { role: t.role, content: t.text });
   let msg;
   try {
     const stream = client.beta.messages.stream({
-      model: MODEL,
-      max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      system: SYSTEM + (mode === 'ask' ? '\n\nThis is a chat. Reply to the latest message and use the earlier messages for context (e.g. "those POs", "and for navy?"). The data block at the start is the current state of the PO lines. If a question is unclear, give your best answer and say what you assumed, or ask one short question back.' : ''),
-      cache_control: { type: 'ephemeral' },
-      output_config: { effort: mode === 'check' ? 'medium' : 'low', format: { type: 'json_schema', schema: mode === 'check' ? CHECK_SCHEMA : ASK_SCHEMA } },
+      model: MODEL, max_tokens: 16000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+      system, cache_control: { type: 'ephemeral' },
+      output_config: { effort: mode === 'check' ? 'medium' : 'low', format: { type: 'json_schema', schema } },
       messages,
     });
     msg = await stream.finalMessage();
@@ -127,14 +201,8 @@ module.exports = L.handler(async (req, res) => {
     if (e instanceof Anthropic.APIError) throw L.httpError(502, `AI service error ${e.status || ''}: ${e.message}`);
     throw e;
   }
-
   if (msg.stop_reason === 'refusal') throw L.httpError(422, 'The AI declined this request. Try rephrasing the question.');
   if (msg.stop_reason === 'max_tokens') throw L.httpError(422, 'The answer was too long. Try a smaller selection (for example one style or one month).');
-  const text = msg.content.filter(c => c.type === 'text').map(c => c.text).join('');
-  let out;
-  try { out = JSON.parse(text); } catch (e) { throw L.httpError(502, 'The AI answer could not be read. Please try again.'); }
-
-  await (await L.db()).collection('audit').insertOne({ t: new Date(), user: me.username, ai: mode, rows: rows.length,
-    tokens: { in: msg.usage && msg.usage.input_tokens, out: msg.usage && msg.usage.output_tokens } });
-  return res.status(200).json({ mode, ...out, model: msg.model });
-});
+  return { text: msg.content.filter(c => c.type === 'text').map(c => c.text).join(''), model: msg.model,
+    tokens: { in: msg.usage && msg.usage.input_tokens, out: msg.usage && msg.usage.output_tokens } };
+}

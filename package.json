@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": ">=0.136.0 <1.0.0",
+    "@google/genai": "^3.7.0",
     "@vercel/blob": "^2.9.0",
     "mongodb": "^6.10.0"
   }
