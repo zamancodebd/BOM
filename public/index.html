@@ -278,7 +278,11 @@ async function api(path, opts={}){
 async function apiCall(path, opts={}){
   const r = await fetch(path, {method:opts.body?'POST':'GET', headers:opts.body?{'Content-Type':'application/json'}:{}, body:opts.body?JSON.stringify(opts.body):undefined, credentials:'same-origin'});
   let j=null; try{ j = await r.json(); }catch(e){}
-  if(!r.ok){ const e = new Error((j&&j.error) || `Server error ${r.status}`); e.status=r.status; throw e; }
+  if(!r.ok){
+    let msg = (j&&j.error) || `Server error ${r.status}`;
+    if(!(j&&j.error) && r.status===504) msg = 'The server took too long to answer (504). Please try again — for the AI, choose a smaller selection under "Looks at".';
+    if(!(j&&j.error) && r.status===502) msg = 'The server stopped unexpectedly (502). Please try again in a minute.';
+    const e = new Error(msg); e.status=r.status; throw e; }
   return j;
 }
 function snapshot(){

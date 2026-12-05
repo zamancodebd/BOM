@@ -136,8 +136,22 @@ async function callGemini({ system, turns, dataBlock, schema }) {
   const contents = turns.map((t, i) => ({ role: t.role === 'assistant' ? 'model' : 'user', parts: [{ text: i === 0 ? dataBlock + '\n\n' + t.text : t.text }] }));
   // Gemini accepts a subset of JSON Schema: drop keywords it may not support
   const clean = v => Array.isArray(v) ? v.map(clean) : (v && typeof v === 'object') ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'additionalProperties').map(([k, x]) => [k, clean(x)])) : v;
-  const config = { systemInstruction: system, responseMimeType: 'application/json', responseJsonSchema: clean(schema), maxOutputTokens: 16000 };
-  const run = model => ai.models.generateContent({ model, contents, config });
+  const base = { systemInstruction: system, responseMimeType: 'application/json', responseJsonSchema: clean(schema), maxOutputTokens: 16000 };
+  // Low "thinking" keeps answers fast enough for Vercel's time limit. Some models do not accept a thinking
+  // level: then we retry once without it.
+  let thinking = { thinkingLevel: process.env.GEMINI_THINKING || 'LOW' };
+  // Stop before Vercel's limit (60 s) so the page gets a clear message instead of a bare 504.
+  const deadline = Date.now() + Number(process.env.AI_TIMEOUT_MS || 50000);
+  const run = async model => {
+    const ctrl = new AbortController(); const ms = Math.max(5000, deadline - Date.now());
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try { return await ai.models.generateContent({ model, contents, config: { ...base, ...(thinking ? { thinkingConfig: thinking } : {}), abortSignal: ctrl.signal } }); }
+    catch (e) {
+      if (ctrl.signal.aborted) throw L.httpError(504, 'The AI took too long to answer. Try again, or choose a smaller selection under "Looks at" (for example one style or FF in the next 60 days).');
+      if (thinking && (e.status === 400) && /thinking/i.test(String(e.message || ''))) { thinking = null; return run(model); }
+      throw e;
+    } finally { clearTimeout(timer); }
+  };
   let model = geminiModelCache || GEMINI_MODEL, resp;
   try {
     try { resp = await run(model); }
@@ -148,12 +162,15 @@ async function callGemini({ system, turns, dataBlock, schema }) {
       } else throw e;
     }
   } catch (e) {
+    if (e.status && e.message && !e.code && e.status === 504 && /took too long/.test(e.message)) throw e;   // our own time limit
     const st = e.status || 0, m = String(e.message || e);
+    console.error('Gemini error', st, m.slice(0, 500));
     if (st === 400 && /api key|API_KEY/i.test(m)) throw L.httpError(500, 'The GEMINI_API_KEY in Vercel is not valid. Create a new key at aistudio.google.com → Get API key, put it in Vercel, then redeploy.');
     if (st === 401 || st === 403) throw L.httpError(500, 'The GEMINI_API_KEY in Vercel was refused (' + st + '). Check the key at aistudio.google.com, then redeploy.');
     if (st === 429) throw L.httpError(429, 'Gemini says the limit is reached (too many requests or free quota used up). Wait a minute and try again, or check your quota at aistudio.google.com.');
-    if (st >= 500) throw L.httpError(502, 'Gemini is having trouble right now. Please try again in a minute.');
-    throw L.httpError(502, 'Gemini error: ' + m.slice(0, 300));
+    if (st === 404) throw L.httpError(502, 'The Gemini model was not found for this key. Set GEMINI_MODEL in Vercel to a model listed in aistudio.google.com, then redeploy. (' + m.slice(0, 160) + ')');
+    if (st >= 500) throw L.httpError(502, 'Gemini is overloaded or having trouble right now (' + st + '). Please try again in a minute.');
+    throw L.httpError(502, 'Gemini error ' + (st || '') + ': ' + m.slice(0, 300));
   }
   const cand = resp.candidates && resp.candidates[0];
   const finish = cand && cand.finishReason;
