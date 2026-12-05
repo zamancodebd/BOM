@@ -108,6 +108,13 @@ button.danger{color:var(--red)}
 .loginbox{background:#fff;border-radius:12px;padding:26px 28px;width:min(380px,100%);display:flex;flex-direction:column;gap:12px}
 .loginbox label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .loginbox h2{margin:0}
+.selbox{width:16px;height:16px;cursor:pointer;vertical-align:middle;margin:0 4px 0 0}
+.sheet .stick0{width:46px}
+tr.selrow td{background:#eef4ff!important}
+.selbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#fff7e6;border:1px solid #f0c36d;border-radius:8px;padding:8px 12px;margin-bottom:10px}
+#undoBar{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1f2a3d;color:#fff;padding:10px 12px 10px 18px;border-radius:8px;z-index:55;display:none;align-items:center;gap:14px;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+#undoBar.on{display:flex}
+#undoBar button{font:inherit;font-weight:600;background:#6fa3ff;color:#0d1a2e;border:0;border-radius:6px;padding:5px 14px;cursor:pointer}
 .chatcard{display:flex;flex-direction:column;padding:0;overflow:hidden}
 .chatlog{height:min(56vh,560px);overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px;background:#fafbfd}
 .chatempty{margin:auto;text-align:center;color:var(--muted);max-width:420px;line-height:1.6}
@@ -196,6 +203,7 @@ body.ro .rohide{display:none!important}
 <div class="toast" id="toast"></div>
 <div id="login"></div>
 <div id="busyBar"><i></i></div>
+<div id="undoBar"></div>
 <div id="loading"><div class="lbox"><div class="spinner"></div><div class="lmsg" id="loadingMsg">Loading…</div></div></div>
 <input type="file" id="filePdf" accept=".pdf" multiple hidden>
 <input type="file" id="fileOS" accept=".xlsx,.xls" hidden>
@@ -1085,9 +1093,9 @@ function sheetCell(o, a, c, r, ci){
 function sheetTable(){
   const list=filteredOrders(); if(!list.length) return '<div class="card empty">No PO lines match.</div>';
   const C=sheetCols(list); const tot=list.reduce((s,{o})=>s+(o.pcs||0),0);
-  return `<p class="small muted">${list.length} lines · ${fmt(tot)} pcs${list.length>300?' · tip: filter by style or month to make the table faster':''}</p>
-  <div class="tablewrap sheet"><table><thead><tr><th class="stick0"></th>${C.map(c=>`<th class="${c.sticky?'stick':''}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>
-  ${list.map(({o,a},r)=>`<tr data-id="${esc(o.id)}"><td class="stick0"><span class="dot ${a.level}" title="${esc(a.reasons.join(' · '))}"></span></td>${C.map((c,ci)=>sheetCell(o,a,c,r,ci)).join('')}</tr>`).join('')}
+  return `${selBar(list)}<p class="small muted">${list.length} lines · ${fmt(tot)} pcs${list.length>300?' · tip: filter by style or month to make the table faster':''}</p>
+  <div class="tablewrap sheet"><table><thead><tr><th class="stick0">${selAllBox(list)}</th>${C.map(c=>`<th class="${c.sticky?'stick':''}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>
+  ${list.map(({o,a},r)=>`<tr data-id="${esc(o.id)}" class="${SELORD.has(o.id)?'selrow':''}"><td class="stick0">${selBox(o)}<span class="dot ${a.level}" title="${esc(a.reasons.join(' · '))}"></span></td>${C.map((c,ci)=>sheetCell(o,a,c,r,ci)).join('')}</tr>`).join('')}
   </tbody></table></div>`;
 }
 function sheetSet(id, key, type, el){
@@ -1129,9 +1137,9 @@ function sheetKey(e){
 function ordersTable(){
   const list=filteredOrders(); if(!list.length) return '<div class="card empty">No PO lines match.</div>';
   const tot = list.reduce((s,{o})=>s+(o.pcs||0),0);
-  return `<p class="small muted">${list.length} lines · ${fmt(tot)} pcs · change Status and Fabric right in the table; click anywhere else on a row for full details</p><div class="tablewrap"><table><thead><tr><th></th><th>Status</th><th>Style</th><th>Description</th><th>PO</th><th>Colour</th><th>Pack</th><th class="num">Qty (units)</th><th class="num">Pcs</th><th>FF date</th><th class="num">Days</th><th>Accessories booked / in-house</th><th>Fabric</th><th class="num">Shipped</th></tr></thead><tbody>${
+  return `${selBar(list)}<p class="small muted">${list.length} lines · ${fmt(tot)} pcs · change Status and Fabric right in the table; click anywhere else on a row for full details</p><div class="tablewrap"><table><thead><tr><th>${selAllBox(list)}</th><th>Status</th><th>Style</th><th>Description</th><th>PO</th><th>Colour</th><th>Pack</th><th class="num">Qty (units)</th><th class="num">Pcs</th><th>FF date</th><th class="num">Days</th><th>Accessories booked / in-house</th><th>Fabric</th><th class="num">Shipped</th></tr></thead><tbody>${
     list.map(({o,a})=>{ const s=accSummary(o); const sh=shippedQty(o);
-      return `<tr class="click" onclick="openOrder('${esc(o.id)}')" title="${esc(a.reasons.join(' · '))}"><td><span class="dot ${a.level}"></span></td>
+      return `<tr class="click ${SELORD.has(o.id)?'selrow':''}" onclick="openOrder('${esc(o.id)}')" title="${esc(a.reasons.join(' · '))}"><td onclick="event.stopPropagation()">${selBox(o)}<span class="dot ${a.level}"></span></td>
       <td onclick="event.stopPropagation()">${statusSelect(o)}</td><td>${esc(o.style)}</td><td>${esc(o.desc)}</td><td>${esc(o.po)}</td><td>${esc(o.colour)}</td><td>${esc(o.pack)}</td><td class="num">${fmt(o.units)}</td><td class="num">${fmt(o.pcs)}</td><td>${showDate(o.ff)||'<span class="chip red">add</span>'}</td><td class="num">${a.level==='shipped'?'':daysCell(a.days)}</td>
       <td>${s.need?`<span class="chip ${s.booked===s.need?'green':'red'}">${s.booked}/${s.need} booked</span> <span class="chip ${s.inh===s.need?'green':'amber'}">${s.inh}/${s.need} in</span>`:'<span class="muted small">none listed</span>'}</td>
       <td onclick="event.stopPropagation()"><span class="chip ${fabricState(o)}" style="cursor:pointer" title="Click to change: Not booked → Booked → In-house → N/A" onclick="cycleFab('${esc(o.id)}')">${{pending:'Not booked',booked:'Booked',inhouse:'In-house',na:'N/A'}[fabricState(o)]}</span></td><td class="num">${sh?fmt(sh):''}</td></tr>`; }).join('')
@@ -1224,11 +1232,54 @@ function drawOrder(){
   <textarea style="width:100%;min-height:70px" onchange="upd('notes',this.value,'Notes')" placeholder="e.g. supplier promised Tuesday">${esc(o.notes||'')}</textarea>
   ${o.poInfo?`<h3>From the PO PDF</h3><p class="small">${Object.entries(o.poInfo).filter(([k,v])=>v).map(([k,v])=>`<b>${esc(k)}</b>: ${esc(v)}`).join(' · ')}</p>`:''}
   <h3>History</h3><ul class="small list">${(o.history||[]).slice(0,30).map(h=>`<li>${new Date(h.t).toLocaleString('en-GB')} — ${esc(h.what)}</li>`).join('')||'<li class="muted">No changes yet</li>'}</ul>
-  <p><button class="btn danger" onclick="delOrder()">Delete this PO line</button></p>`;
+  ${canEdit()?`<div class="row rohide" style="margin-top:8px"><button class="btn danger" onclick="delOrder()">Delete this PO line</button>${Object.values(DB.orders).filter(x=>x.po===o.po).length>1?`<button class="btn danger" onclick="delWholePO('${esc(o.po)}')">Delete whole PO ${esc(o.po)} (${Object.values(DB.orders).filter(x=>x.po===o.po).length} lines)</button>`:''}</div>`:''}`;
 }
 function addShip(){ const o=DB.orders[CUR]; const q=+$('#shQty').value; if(!q) return toast('Enter units shipped'); o.ship=o.ship||[]; o.ship.push({date:$('#shDate').value, qty:q, note:$('#shNote').value}); o.history=o.history||[]; o.history.unshift({t:new Date().toISOString(), what:`Shipped ${q} units on ${$('#shDate').value}`}); save(); drawOrder(); toast('Shipment saved'); }
 function delShip(i){ const o=DB.orders[CUR]; o.ship.splice(i,1); save(); drawOrder(); }
-function delOrder(){ if(!confirm('Delete this PO line? This cannot be undone.')) return; delete DB.orders[CUR]; save(); closeDrawer(); toast('Deleted'); }
+function delOrder(){ const o=DB.orders[CUR]; if(!o) return; const id=CUR; closeDrawer(); deleteOrders([id], `${o.po} ${o.colour} ${o.pack}`); }
+function delWholePO(po){ const ids=Object.values(DB.orders).filter(x=>x.po===po).map(x=>x.id); closeDrawer(); deleteOrders(ids, `PO ${po}`); }
+
+/* ---------- Selecting and deleting PO lines ---------- */
+let SELORD = new Set(), UNDO = null;
+function selBox(o){ return canEdit() ? `<input type="checkbox" class="selbox rw" ${SELORD.has(o.id)?'checked':''} onclick="event.stopPropagation()" onchange="toggleSel('${esc(o.id)}',this.checked)" title="Select"> ` : ''; }
+function selAllBox(list){ if(!canEdit()) return ''; const all = list.length && list.every(({o})=>SELORD.has(o.id)); return `<input type="checkbox" class="selbox rw" ${all?'checked':''} title="Select all lines shown" onchange="selAll(this.checked)">`; }
+function selBar(list){
+  if(!canEdit() || !SELORD.size) return '';
+  const sel = [...SELORD].filter(id=>DB.orders[id]); const pos = [...new Set(sel.map(id=>DB.orders[id].po))];
+  return `<div class="selbar rohide"><b>${sel.length} PO line${sel.length>1?'s':''} selected</b> <span class="muted">(${pos.length} PO${pos.length>1?'s':''})</span>
+    <button class="btn danger" onclick="deleteSelected()">🗑 Delete selected</button>
+    <button class="btn" onclick="selectWholePOs()" title="Also select the other colour/pack lines of these POs">Select whole POs</button>
+    <button class="btn" onclick="SELORD.clear();refreshList()">Clear selection</button></div>`;
+}
+function toggleSel(id,on){ on?SELORD.add(id):SELORD.delete(id); refreshList(); }
+function selAll(on){ filteredOrders().forEach(({o})=>on?SELORD.add(o.id):SELORD.delete(o.id)); refreshList(); }
+function selectWholePOs(){ const pos=new Set([...SELORD].map(id=>DB.orders[id]?.po).filter(Boolean)); Object.values(DB.orders).forEach(o=>{ if(pos.has(o.po)) SELORD.add(o.id); }); refreshList(); }
+function deleteSelected(){ const ids=[...SELORD].filter(id=>DB.orders[id]); if(!ids.length) return; deleteOrders(ids, `${ids.length} PO line${ids.length>1?'s':''}`); }
+function deleteOrders(ids, label){
+  ids = ids.filter(id=>DB.orders[id]); if(!ids.length) return;
+  const lines = ids.map(id=>DB.orders[id]); const units = lines.reduce((s2,o)=>s2+(o.units||0),0);
+  const shipped = lines.filter(o=>shippedQty(o)>0).length;
+  if(!confirm(`Delete ${label}?\n\n${ids.length} PO line${ids.length>1?'s':''}, ${fmt(units)} units${shipped?`, ${shipped} with shipments recorded`:''}.\nYou can undo this for 15 seconds.`)) return;
+  // keep a copy for Undo
+  const removed = {orders:{}, tasks:{}};
+  ids.forEach(id=>{ removed.orders[id]=DB.orders[id]; delete DB.orders[id]; SELORD.delete(id); });
+  // PO-level tasks (TPS, packing list) of POs that no longer have any line
+  const left = new Set(Object.values(DB.orders).map(o=>o.style+'|'+o.po));
+  lines.forEach(o=>{ const r=DB.styleTasks?.[o.style]; if(r && r.po && r.po[o.po] && !left.has(o.style+'|'+o.po)){ removed.tasks[o.style+'|'+o.po]=r.po[o.po]; delete r.po[o.po]; } });
+  logChange(`Deleted ${label} (${ids.length} line${ids.length>1?'s':''}) by ${ME?.name||'user'}`);
+  save(); render();
+  showUndo(`Deleted ${label}`, ()=>{
+    Object.entries(removed.orders).forEach(([id,o])=>{ DB.orders[id]=o; o.history=o.history||[]; o.history.unshift({t:new Date().toISOString(), what:'Restored after delete (Undo)'}); });
+    Object.entries(removed.tasks).forEach(([k,v])=>{ const [st,po]=k.split('|'); const r=styleRecFor(st); r.po=r.po||{}; r.po[po]=v; });
+    logChange(`Undo delete: ${label}`); save(); render(); toast('Restored');
+  });
+}
+function showUndo(msg, fn){
+  const el=document.getElementById('undoBar'); clearTimeout(el._h);
+  UNDO = fn; el.innerHTML = `<span>${esc(msg)}</span><button onclick="doUndo()">Undo</button>`; el.classList.add('on');
+  el._h = setTimeout(()=>{ el.classList.remove('on'); UNDO=null; }, 15000);
+}
+function doUndo(){ const el=document.getElementById('undoBar'); el.classList.remove('on'); clearTimeout(el._h); const f=UNDO; UNDO=null; if(f) f(); }
 function newOrder(){
   const po=prompt('PO number (e.g. B0513814)'); if(!po) return; const style=prompt('Style number (e.g. EFY27BSB12)')||''; const colour=(prompt('Colour')||'').toUpperCase(); const pack=(prompt('Pack type: SOLID or RATIO','SOLID')||'SOLID').toUpperCase();
   const id=[po.trim(),colour,pack].join('|'); if(DB.orders[id]) return openOrder(id);
