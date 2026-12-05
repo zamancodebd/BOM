@@ -1581,16 +1581,20 @@ function tpQueueHTML(){
 async function uploadTPQ(){
   const todo = TPQ.filter(q=>q.status==='ready');
   if(todo.some(q=>!q.style)) return alert('Enter the style number for every file first.');
-  try{ showLoading('Checking file storage…'); const chk = await api('/api/techpack', {body:{action:'check'}}); if(todo.some(q=>q.size > chk.maxMB*1048576)) { hideLoading(); return alert(`Each file can be at most ${chk.maxMB} MB.`); } }
+  let chk;
+  try{ showLoading('Checking file storage…'); chk = await api('/api/techpack', {body:{action:'check'}}); if(todo.some(q=>q.size > chk.maxMB*1048576)) { hideLoading(); return alert(`Each file can be at most ${chk.maxMB} MB.`); } }
   catch(err){ hideLoading(); return alert('Cannot upload yet: ' + err.message); }
   hideLoading();
   let blob; try{ blob = await import(BLOB_CLIENT); }catch(err){ return alert('Could not load the upload tool. Check your internet connection and try again.'); }
   for(const q of todo){
     q.status='uploading'; q.pct=0; refreshTPQ();
     try{
-      const safe = q.name.replace(/[^A-Za-z0-9._-]+/g,'_');
-      const res = await blob.upload(`techpacks/${q.style.replace(/[^A-Za-z0-9_-]+/g,'_')}/${safe}`, q.file, {
-        access:'public', handleUploadUrl:'/api/techpack', contentType:'application/pdf', multipart: q.size > 8*1024*1024,
+      // a random part in the name keeps every version separate and the address unguessable
+      const safe = q.name.replace(/\.pdf$/i,'').replace(/[^A-Za-z0-9._-]+/g,'_').slice(0,80) + '-' + Math.random().toString(36).slice(2,10) + Date.now().toString(36) + '.pdf';
+      const path = `techpacks/${q.style.replace(/[^A-Za-z0-9_-]+/g,'_')}/${safe}`;
+      const presigned = chk.mode === 'presigned';
+      const res = await (presigned ? blob.uploadPresigned : blob.upload)(path, q.file, {
+        access:'public', handleUploadUrl:'/api/techpack', contentType:'application/pdf', multipart: !presigned && q.size > 8*1024*1024,
         onUploadProgress: p=>{ q.pct=Math.round(p.percentage||0); const now=Date.now(); if(!q._t || now-q._t>400){ q._t=now; refreshTPQ(); } } });
       const id = 'tp' + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
       DB.techpacks = DB.techpacks || {};
