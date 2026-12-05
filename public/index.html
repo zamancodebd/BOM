@@ -92,6 +92,10 @@ button.danger{color:var(--red)}
 .loginbox{background:#fff;border-radius:12px;padding:26px 28px;width:min(380px,100%);display:flex;flex-direction:column;gap:12px}
 .loginbox label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .loginbox h2{margin:0}
+.rep h3{margin:18px 0 8px}
+.rep .hdr{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;align-items:flex-start}
+.accmx td.c{text-align:center}.accmx .chip{cursor:pointer;min-width:62px}
+@media print{ nav,.noprint,.toast{display:none!important} main{padding:0} .tablewrap{max-height:none!important;overflow:visible!important;border:0} .card{break-inside:avoid;border:1px solid #ccc} body{background:#fff} .accmx .chip{min-width:0} }
 .tpgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
 .tpcard{background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden;display:flex;flex-direction:column}
 .tpcard .th{height:230px;background:#f0f2f5;display:flex;align-items:center;justify-content:center;cursor:pointer;overflow:hidden}
@@ -532,6 +536,7 @@ function mergeOrders(list, source){
     delete n._shipQty;
     DB.orders[n.id] = Object.assign({}, ex, n, keep); updated++;
   });
+  [...new Set(list.map(n=>n.style))].forEach(st=>{ if(styleAccSel(st)) applyStyleAccToOrders(st, source+' import'); });
   logChange(`${source} import: ${added} new, ${updated} updated${skipped.length?`, ${skipped.length} skipped (PO from PDF)`:''}${mismatches.length?`, ${mismatches.length} qty differences`:''}`);
   save(); return {added, updated, skipped, mismatches};
 }
@@ -827,7 +832,7 @@ async function parsePOPdf(file){ const lines = await pdfLines(await file.arrayBu
 
 /* ================= UI: navigation ================= */
 const VIEWS = [
-  ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['tasks','Style tasks'],['styleacc','Style accessories'],['techpacks','Tech packs'],['acc','Accessories'],['fabric','Fabric'],['subs','Samples & trims'],
+  ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['report','Style report'],['tasks','Style tasks'],['styleacc','Style accessories'],['techpacks','Tech packs'],['acc','Accessories'],['fabric','Fabric'],['subs','Samples & trims'],
   ['tests','Tests'],['ship','Inspection & shipment'],['import','Import / export'],['settings','Settings']
 ];
 let VIEW = location.hash.slice(1) || 'today';
@@ -842,7 +847,7 @@ function renderNav(){
       : `<div class="foot">${Object.keys(DB.orders).length} PO lines saved<br>Data is kept in this browser</div>`);
   if(MODE==='online') setSync(SYNC.state, SYNC.error);
 }
-function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, tasks:vTasks, styleacc:vStyleAcc, techpacks:vTechpacks, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
+function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, report:vReport, tasks:vTasks, styleacc:vStyleAcc, techpacks:vTechpacks, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
 window.addEventListener('hashchange', ()=>{ const v=location.hash.slice(1); if(v && v!==VIEW){ VIEW=v; render(); } });
 
 function alertChip(a){ if(a.level==='cancelled') return '<span class="chip grey">Cancelled</span>'; if(a.level==='shipped') return '<span class="chip grey">Shipped</span>'; if(a.level==='late') return '<span class="chip red">Past FF</span>'; if(a.level==='red') return '<span class="chip red">Red</span>'; if(a.level==='amber') return '<span class="chip amber">Warning</span>'; return '<span class="chip green">OK</span>'; }
@@ -954,7 +959,7 @@ function sheetCols(list){
   const C=[];
   const g=OM.groups;
   C.push({key:'_status', label:'Status', type:'status', w:96});
-  C.push({key:'style', label:'Style', type:'ro', sticky:true});
+  C.push({key:'style', label:'Style', type:'style', sticky:true, w:110});
   C.push({key:'po', label:'PO', type:'ro'}); C.push({key:'colour', label:'Colour', type:'ro'}); C.push({key:'pack', label:'Pack', type:'ro'});
   C.push({key:'ff', label:'FF date', type:'date'});
   C.push({key:'_days', label:'Days', type:'calc'});
@@ -991,6 +996,7 @@ function sheetCell(o, a, c, r, ci){
   const id=esc(o.id); const at=`data-r="${r}" data-c="${ci}"`; const v=getPath(o,c.key);
   const on = `onchange="sheetSet('${id}','${c.key}','${c.type}',this)" onkeydown="sheetKey(event)"`;
   switch(c.type){
+    case 'style': return `<td class="stick"><input type="text" ${at} value="${esc(v||'')}" style="width:${c.w}px;font-weight:600" title="Change the style for this PO line (you can choose to rename it everywhere)" onchange="sheetStyle('${id}',this)" onkeydown="sheetKey(event)"> <span class="tplink" onclick="openOrder('${id}')" title="Open PO details">↗</span></td>`;
     case 'ro': return `<td class="ro${c.sticky?' stick':''}" ${c.key==='style'?`title="Open details" onclick="openOrder('${id}')" style="cursor:pointer;color:var(--blue)"`:''}>${esc(v)}</td>`;
     case 'calc': if(c.key==='_days') return `<td class="num">${a.level==='shipped'||a.level==='cancelled'?'':daysCell(a.days)}</td>`; return `<td class="num">${fmt(shippedQty(o))||''}</td>`;
     case 'status': return `<td>${statusSelect(o)}</td>`;
@@ -1365,18 +1371,60 @@ function vStyleAcc(){
   </tbody></table></div>`:'<div class="card empty">No styles to show.</div>'}`;
 }
 function styleRecFor(style){ DB.styleTasks = DB.styleTasks||{}; return DB.styleTasks[style] = DB.styleTasks[style] || {style, tasks:{}, po:{}}; }
+// Write a style's accessory list onto all its PO lines, so every table, export and report shows the same data.
+// Unticked items become N/A (their previous status is remembered); ticked items that were N/A become "Not booked".
+function applyStyleAccToOrders(style, why){
+  const sel = styleAccSel(style); if(!sel) return 0; let lines=0;
+  Object.values(DB.orders).filter(o=>o.style===style).forEach(o=>{
+    o.acc = o.acc || newAcc(); const plus=[], minus=[];
+    ACC.forEach(x=>{ const a = o.acc[x.key] = o.acc[x.key] || {status:'na'};
+      if(sel.includes(x.key)){ if(a.status==='na'){ a.status = (a.prevStatus && a.prevStatus!=='na') ? a.prevStatus : 'pending'; delete a.prevStatus; plus.push(x.name); } }
+      else if(a.status!=='na'){ a.prevStatus = a.status; a.status = 'na'; minus.push(x.name); } });
+    if(plus.length||minus.length){ lines++; o.history=o.history||[]; o.history.unshift({t:new Date().toISOString(), what:`Accessories from style list${why?' ('+why+')':''}: ${plus.length?'+ '+plus.join(', '):''}${plus.length&&minus.length?' · ':''}${minus.length?'− '+minus.join(', '):''}`}); }
+  });
+  return lines;
+}
+// Rename a style everywhere: PO lines, style tasks + accessory list, tech packs, samples & trims, tests.
+function renameStyle(from, to){
+  to = String(to||'').trim().toUpperCase(); if(!to || to===from) return 0; let n=0;
+  Object.values(DB.orders).forEach(o=>{ if(o.style===from){ o.style=to; n++; o.history=o.history||[]; o.history.unshift({t:new Date().toISOString(), what:`Style: ${from} → ${to}`}); } });
+  if(DB.styleTasks?.[from]){
+    const old = DB.styleTasks[from], cur = DB.styleTasks[to];
+    DB.styleTasks[to] = cur ? {...old, ...cur, style:to, tasks:{...(old.tasks||{}), ...(cur.tasks||{})}, po:{...(old.po||{}), ...(cur.po||{})}, accessories: cur.accessories||old.accessories} : {...old, style:to};
+    delete DB.styleTasks[from];
+  }
+  Object.values(DB.techpacks||{}).forEach(t=>{ if(t.style===from) t.style=to; });
+  const same = s => normStyle(s||'')===normStyle(from);
+  Object.values(DB.subs||{}).forEach(x=>{ if(same(x.style)){ x.style=to; x.manual=true; } });
+  Object.values(DB.tests||{}).forEach(x=>{ if(same(x.style)){ x.style=to; x.manual=true; } });
+  if(styleAccSel(to)) applyStyleAccToOrders(to);
+  logChange(`Style renamed ${from} → ${to} (${n} PO lines)`);
+  return n;
+}
+function sheetStyle(id, el){
+  const o=DB.orders[id]; if(!o) return; const from=o.style, to=el.value.trim().toUpperCase(); if(!to || to===from){ el.value=from; return; }
+  const count = Object.values(DB.orders).filter(x=>x.style===from).length;
+  if(confirm(`Rename style ${from} to ${to} everywhere?\n\nThis changes all ${count} PO line${count>1?'s':''} of ${from}, plus its style tasks, accessory list, tech packs, samples and tests.\n\nPress Cancel to change only this one PO line.`)){
+    renameStyle(from, to); toast(`${from} renamed to ${to} everywhere`);
+  } else {
+    o.style=to; o.history=o.history||[]; o.history.unshift({t:new Date().toISOString(), what:`Style: ${from} → ${to} (this PO line only)`});
+    if(styleAccSel(to)) applyStyleAccToOrders(to); toast('Style changed for this PO line');
+  }
+  save(); refreshList(); renderNav();
+}
 function setStyleAcc(style, key, on){
   const r = styleRecFor(style); const list = new Set(Array.isArray(r.accessories) ? r.accessories : suggestedAcc(style));
   on ? list.add(key) : list.delete(key);
   r.accessories = ACC.map(x=>x.key).filter(k=>list.has(k)); r.accBy = ME?.name||''; r.accAt = new Date().toISOString();
-  save(); render(); toast(`${style}: ${ACC.find(x=>x.key===key).name} ${on?'added':'removed'}`);
+  const n = applyStyleAccToOrders(style);
+  save(); render(); toast(`${style}: ${ACC.find(x=>x.key===key).name} ${on?'added':'removed'}${n?` · ${n} PO line${n>1?'s':''} updated`:''}`);
 }
 function clearStyleAcc(style){ if(!confirm(`Stop using a fixed accessory list for ${style}? It will follow the Order Summary again.`)) return; const r=styleRecFor(style); delete r.accessories; save(); render(); }
-function copyStyleAcc(from, to){ const src=styleAccSel(from); if(!src) return; const r=styleRecFor(to); r.accessories=[...src]; r.accBy=ME?.name||''; r.accAt=new Date().toISOString(); save(); render(); toast(`Copied ${from} → ${to}`); }
+function copyStyleAcc(from, to){ const src=styleAccSel(from); if(!src) return; const r=styleRecFor(to); r.accessories=[...src]; r.accBy=ME?.name||''; r.accAt=new Date().toISOString(); applyStyleAccToOrders(to); save(); render(); toast(`Copied ${from} → ${to}`); }
 function saveAllSuggested(){
   const styles=[...new Set(Object.values(DB.orders).map(o=>o.style))].filter(st=>!styleAccSel(st));
   if(!confirm(`Save the suggested accessory list for ${styles.length} styles? You can change any of them afterwards.`)) return;
-  styles.forEach(st=>{ const r=styleRecFor(st); r.accessories=suggestedAcc(st); r.accBy=ME?.name||''; r.accAt=new Date().toISOString(); });
+  styles.forEach(st=>{ const r=styleRecFor(st); r.accessories=suggestedAcc(st); r.accBy=ME?.name||''; r.accAt=new Date().toISOString(); applyStyleAccToOrders(st); });
   save(); render(); toast(`Saved ${styles.length} styles`);
 }
 
@@ -1519,6 +1567,80 @@ async function deleteTP(id){
   delete DB.techpacks[id]; save(); render(); toast('Deleted');
 }
 
+/* ================= View: Style report (everything about one style, connected) ================= */
+let RP = {style:''};
+function reportStyles(){ return [...new Set(Object.values(DB.orders).map(o=>o.style).filter(Boolean))].sort(); }
+function vReport(){
+  const styles = reportStyles();
+  if(!styles.length) return '<h2>Style report</h2><div class="card empty">No orders yet.</div>';
+  if(!RP.style || !styles.includes(RP.style)){ const g=styleGroups('open')[0]; RP.style = g ? g.style : styles[0]; }
+  const st = RP.style;
+  const lines = Object.values(DB.orders).filter(o=>o.style===st).sort((a,b)=>(a.ff||'9').localeCompare(b.ff||'9')||a.po.localeCompare(b.po)||a.colour.localeCompare(b.colour));
+  const open = lines.filter(o=>!isShipped(o) && o.status!=='cancelled');
+  const units = lines.reduce((s2,o)=>s2+(o.units||0),0), pcs = lines.reduce((s2,o)=>s2+(o.pcs||0),0), shipped = lines.reduce((s2,o)=>s2+shippedQty(o),0);
+  const firstFF = open.map(o=>o.ff).filter(Boolean).sort()[0];
+  const alerts = lines.map(o=>alertOf(o)); const red = alerts.filter(a=>a.level==='red'||a.level==='late').length, amb = alerts.filter(a=>a.level==='amber').length;
+  const sel = styleAccSel(st); const accKeys = (sel || ACC.map(x=>x.key)).filter(k=>lines.some(o=>accStatus(o,k)!=='na') || (sel&&sel.includes(k)));
+  const g = styleGroups('all').find(x=>x.style===st) || {style:st, lines, open, firstFF};
+  const ts = styleTaskSummary(g);
+  const tp = tpLatest(st);
+  const same = s2 => normStyle(s2||'').includes(normStyle(st)) || (coreStyle(st).length>=4 && normStyle(s2||'').includes(coreStyle(st)));
+  const subs = Object.values(DB.subs||{}).filter(x=>same(x.style)).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const tests = Object.values(DB.tests||{}).filter(x=>same(x.style)).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const lab = {pending:'Not booked',booked:'Booked',inhouse:'In-house',na:'—'};
+  return `<div class="rep">
+  <div class="hdr noprint" style="margin-bottom:10px"><h2 style="margin:0">Style report</h2>
+    <div class="row"><select onchange="RP.style=this.value;render()">${styles.map(x=>`<option ${x===st?'selected':''}>${esc(x)}</option>`).join('')}</select>
+    <button class="btn" onclick="window.print()">Print / PDF</button><button class="btn" onclick="exportStyleReport('${esc(st)}')">Export to Excel</button>
+    ${canEdit()?`<button class="btn rohide" onclick="const n=prompt('New style number for ${esc(st)} (renames it everywhere)', '${esc(st)}'); if(n&&n.trim().toUpperCase()!=='${esc(st)}'){ renameStyle('${esc(st)}', n); RP.style=n.trim().toUpperCase(); save(); render(); toast('Style renamed everywhere'); }">Rename style</button>`:''}</div></div>
+  <div class="card"><div class="hdr"><div><h2 style="margin:0">${esc(st)} <span class="muted" style="font-weight:400;font-size:15px">${esc((lines[0]?.desc||'').replace(/\s+(BLACK|NAVY|RED|GREEN|BLUE|ROYAL BLUE|ROYAL|BURG|BURGUNDY|WHITE|GREY|PINK|KHAKI|MULTI)\b.*$/i,''))}</span></h2>
+      <p class="small muted" style="margin:4px 0 0">${esc(lines[0]?.buyer||'')} · season ${esc(lines[0]?.season||'—')} · report ${showDate(todayISO())}</p></div>
+      <div>${tp?`<span class="tplink" onclick="viewTP('${esc(tp.id)}')">📄 Tech pack: ${esc(tp.title||tp.fileName)}</span>`:'<span class="small muted">No tech pack uploaded</span>'}</div></div>
+    <div class="kpis" style="margin:12px 0 0">
+      <div class="kpi"><div class="v">${lines.length}</div><div class="l">PO lines (${new Set(lines.map(o=>o.po)).size} POs)</div></div>
+      <div class="kpi"><div class="v">${fmt(units)}</div><div class="l">Units · ${fmt(pcs)} pcs</div></div>
+      <div class="kpi"><div class="v">${fmt(shipped)}</div><div class="l">Units shipped</div></div>
+      <div class="kpi"><div class="v" style="font-size:18px">${firstFF?showDate(firstFF):'—'}</div><div class="l">Next FF date</div></div>
+      <div class="kpi ${red?'red':''}"><div class="v">${red}</div><div class="l">Red / past FF · ${amb} warnings</div></div>
+      <div class="kpi green"><div class="v">${ts.done}/${ts.total}</div><div class="l">Style tasks done${ts.overdue?` · ${ts.overdue} overdue`:''}</div></div>
+    </div></div>
+
+  <div class="card"><h3>PO lines</h3><div class="tablewrap" style="max-height:none"><table class="small"><thead><tr><th></th><th>PO</th><th>Colour</th><th>Pack</th><th>FF date</th><th class="num">Days</th><th class="num">Units</th><th class="num">Pcs</th><th class="num">Shipped</th><th>Status</th><th>Fabric</th><th>Why</th></tr></thead><tbody>
+  ${lines.map((o,i)=>{ const a=alerts[i]; return `<tr class="click" onclick="openOrder('${esc(o.id)}')"><td><span class="dot ${a.level}"></span></td><td>${esc(o.po)}</td><td>${esc(o.colour)}</td><td>${esc(o.pack)}</td><td>${showDate(o.ff)}</td><td class="num">${a.level==='shipped'||a.level==='cancelled'?'':daysCell(a.days)}</td><td class="num">${fmt(o.units)}</td><td class="num">${fmt(o.pcs)}</td><td class="num">${fmt(shippedQty(o))||''}</td><td>${ORDER_STATUS.find(x=>x[0]===orderStatus(o))[1]}</td><td><span class="chip ${fabricState(o)}">${lab[fabricState(o)]==='—'?'N/A':lab[fabricState(o)]}</span></td><td class="small" style="white-space:normal">${esc(a.level==='ok'||a.level==='shipped'?'':a.reasons.join(' · '))}</td></tr>`; }).join('')}
+  </tbody></table></div></div>
+
+  <div class="card"><h3>Accessories by PO line ${sel?`<span class="chip green">style list: ${sel.length} items</span>`:'<span class="chip grey">no style list — following the Order Summary</span>'} <a class="tplink noprint" href="#styleacc" onclick="SAF.q='${esc(st)}';go('styleacc');return false">edit list</a></h3>
+  ${accKeys.length?`<div class="tablewrap" style="max-height:none"><table class="small accmx"><thead><tr><th>Accessory</th>${lines.map(o=>`<th>${esc(o.po)}<br><span class="muted" style="font-weight:400">${esc(o.colour)} ${esc(o.pack)}</span></th>`).join('')}</tr></thead><tbody>
+  ${accKeys.map(k=>`<tr><td>${ACC.find(x=>x.key===k).name}</td>${lines.map(o=>{ const s2=accStatus(o,k); return `<td class="c"><span class="chip ${s2}" ${canEdit()?`onclick="cycleAcc('${esc(o.id)}','${k}');render()"`:''}>${lab[s2]}</span></td>`; }).join('')}</tr>`).join('')}
+  </tbody></table></div><p class="small muted noprint">Click a status to change it (Not booked → Booked → In-house).</p>`:'<p class="muted">No accessories listed.</p>'}</div>
+
+  <div class="card"><h3>Fabric</h3>${lines.map(o=>{ const t=fabricText(o); return `<p class="small" style="margin:3px 0"><b>${esc(o.po)} ${esc(o.colour)}</b> <span class="chip ${fabricState(o)}">${lab[fabricState(o)]==='—'?'N/A':lab[fabricState(o)]}</span> ${esc(t||o.fabric?.fabrication||'no fabric data')}</p>`; }).join('')}</div>
+
+  <div class="card"><h3>Style tasks</h3><table class="small"><thead><tr><th>Task</th><th>Status</th><th>Due</th><th>Note</th></tr></thead><tbody>
+  ${STYLE_TASKS.map(t=>{ const it=taskItem(st,t.key); const s2=taskState(it, g.firstFF?addDays(g.firstFF,-taskDays(t)):''); return `<tr><td>${t.name}</td><td><span class="chip ${TASK_CHIP[s2.st]}">${esc(s2.label)}</span></td><td>${showDate(s2.due)}</td><td>${esc(it.note||'')}</td></tr>`; }).join('')}
+  ${poList(g).map(p2=>PO_TASKS.map(t=>{ const it=taskItem(st,t.key,p2.po); const s2=taskState(it, p2.ff?addDays(p2.ff,-taskDays(t)):''); return `<tr><td>${t.name} · ${esc(p2.po)}</td><td><span class="chip ${TASK_CHIP[s2.st]}">${esc(s2.label)}</span></td><td>${showDate(s2.due)}</td><td>${esc(it.note||'')}</td></tr>`; }).join('')).join('')}
+  </tbody></table><p class="small noprint"><a href="#tasks" onclick="TF.q='${esc(st)}';go('tasks');return false">Open in Style tasks to tick them</a></p></div>
+
+  <div class="grid2">
+    <div class="card"><h3>Samples & trims sent (${subs.length})</h3>${subs.length?`<table class="small"><thead><tr><th>Sent</th><th>Item</th><th>Colour</th><th>Status</th></tr></thead><tbody>${subs.slice(0,25).map(x=>`<tr><td>${showDate(x.date)}</td><td>${esc(x.item)}</td><td>${esc(x.colour)}</td><td>${esc(x.status)}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">None recorded.</p>'}</div>
+    <div class="card"><h3>Tests (${tests.length})</h3>${tests.length?`<table class="small"><thead><tr><th>Date</th><th>Item</th><th>Colour</th><th>Status</th></tr></thead><tbody>${tests.slice(0,25).map(x=>`<tr><td>${showDate(x.date)}</td><td>${esc(x.item)}</td><td>${esc(x.colour)}</td><td>${esc(x.status)}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">None recorded.</p>'}</div>
+  </div></div>`;
+}
+function exportStyleReport(st){
+  const lines = Object.values(DB.orders).filter(o=>o.style===st).sort((a,b)=>(a.ff||'9').localeCompare(b.ff||'9'));
+  const L={pending:'Not booked',booked:'Booked',inhouse:'In-house',na:'N/A'};
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lines.map(o=>{ const a=alertOf(o); const r={PO:o.po, Colour:o.colour, Pack:o.pack, 'FF date':o.ff, 'Days to FF':a.days, Units:o.units, Pcs:o.pcs, Shipped:shippedQty(o), Status:ORDER_STATUS.find(x=>x[0]===orderStatus(o))[1], Fabric:L[fabricState(o)], 'Fabric detail':fabricText(o), Alert:a.level, Why:a.reasons.join('; ')};
+    Object.entries(o.sizes||{}).sort((x,y)=>sizeOrder(x[0])-sizeOrder(y[0])).forEach(([k,v])=>r[k]=v); return r; })), 'PO lines');
+  const keys = ACC.map(x=>x.key).filter(k=>lines.some(o=>accStatus(o,k)!=='na'));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(keys.map(k=>{ const r={Accessory:ACC.find(x=>x.key===k).name}; lines.forEach(o=>r[`${o.po} ${o.colour} ${o.pack}`]=L[accStatus(o,k)]); return r; })), 'Accessories');
+  const g = styleGroups('all').find(x=>x.style===st) || {style:st, lines, open:lines, firstFF:''};
+  const tasks = STYLE_TASKS.map(t=>{ const it=taskItem(st,t.key); const s2=taskState(it, g.firstFF?addDays(g.firstFF,-taskDays(t)):''); return {Task:t.name, PO:'', Status:s2.label, Due:s2.due, Note:it.note||''}; })
+    .concat(poList(g).flatMap(p2=>PO_TASKS.map(t=>{ const it=taskItem(st,t.key,p2.po); const s2=taskState(it, p2.ff?addDays(p2.ff,-taskDays(t)):''); return {Task:t.name, PO:p2.po, Status:s2.label, Due:s2.due, Note:it.note||''}; })));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(tasks), 'Style tasks');
+  XLSX.writeFile(wb, `Style report ${st} ${todayISO()}.xlsx`);
+}
+
 /* ================= View: Style wall ================= */
 function vStyles(){
   const by={}; Object.values(DB.orders).forEach(o=>{ (by[o.style]=by[o.style]||[]).push(o); });
@@ -1527,7 +1649,7 @@ function vStyles(){
     const L=by[st].sort((a,b)=>(a.ff||'9').localeCompare(b.ff||'9')); const keys=[...new Set(L.flatMap(o=>Object.keys(o.sizes||{})))].sort((a,b)=>sizeOrder(a)-sizeOrder(b));
     const units=L.reduce((s,o)=>s+(o.units||0),0), pcs=L.reduce((s,o)=>s+(o.pcs||0),0), shipU=L.reduce((s,o)=>s+shippedQty(o),0);
     const pos=new Set(L.map(o=>o.po)), shippedPOs=new Set(L.filter(isShipped).map(o=>o.po));
-    return `<div class="card"><h3>${esc(st)} ${tpLink(st)} <span class="muted" style="font-weight:400">${esc(L[0].desc.replace(/\s+(BLACK|NAVY|RED|GREEN|BLUE|ROYAL|BURG|WHITE|GREY|BURGUNDY)\b.*$/i,''))}</span></h3>
+    return `<div class="card"><h3>${esc(st)} ${tpLink(st)} <a class="tplink" href="#report" onclick="RP.style='${esc(st)}';go('report');return false">📊 Report</a> <span class="muted" style="font-weight:400">${esc(L[0].desc.replace(/\s+(BLACK|NAVY|RED|GREEN|BLUE|ROYAL|BURG|WHITE|GREY|BURGUNDY)\b.*$/i,''))}</span></h3>
     <p class="small">${shippedPOs.size} of ${pos.size} POs shipped · ${fmt(shipU)} of ${fmt(units)} units · ${fmt(pcs)} pcs <span class="bar" style="display:inline-block;width:120px;vertical-align:middle"><i style="width:${units?Math.min(100,shipU/units*100):0}%"></i></span></p>
     <div class="tablewrap" style="max-height:none"><table class="small"><thead><tr><th></th><th>PO</th><th>Colour</th><th>Pack</th><th>FF</th>${keys.map(k=>`<th class="num">${esc(k)}</th>`).join('')}<th class="num">Units</th><th class="num">Cartons</th></tr></thead><tbody>
     ${L.map(o=>`<tr class="click" onclick="openOrder('${esc(o.id)}')"><td><span class="dot ${alertOf(o).level}"></span></td><td>${esc(o.po)}</td><td>${esc(o.colour)}</td><td>${esc(o.pack)}</td><td>${showDate(o.ff)}</td>${keys.map(k=>`<td class="num">${fmt(o.sizes?.[k])}</td>`).join('')}<td class="num"><b>${fmt(o.units)}</b></td><td class="num">${fmt(o.cartons)}</td></tr>`).join('')}
