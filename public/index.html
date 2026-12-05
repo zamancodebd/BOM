@@ -1581,6 +1581,9 @@ function tpQueueHTML(){
 async function uploadTPQ(){
   const todo = TPQ.filter(q=>q.status==='ready');
   if(todo.some(q=>!q.style)) return alert('Enter the style number for every file first.');
+  try{ showLoading('Checking file storage…'); const chk = await api('/api/techpack', {body:{action:'check'}}); if(todo.some(q=>q.size > chk.maxMB*1048576)) { hideLoading(); return alert(`Each file can be at most ${chk.maxMB} MB.`); } }
+  catch(err){ hideLoading(); return alert('Cannot upload yet: ' + err.message); }
+  hideLoading();
   let blob; try{ blob = await import(BLOB_CLIENT); }catch(err){ return alert('Could not load the upload tool. Check your internet connection and try again.'); }
   for(const q of todo){
     q.status='uploading'; q.pct=0; refreshTPQ();
@@ -1594,7 +1597,7 @@ async function uploadTPQ(){
       DB.techpacks[id] = {id, style:q.style, title:q.title||q.name, fileName:q.name, url:res.url, pathname:res.pathname, size:q.size, pages:q.pages||null,
         thumb:q.thumb||'', info:q.info||{}, uploadedBy:ME?.name||'', uploadedAt:new Date().toISOString()};
       q.status='done'; save();
-    }catch(err){ q.status='error'; q.error = String(err && err.message || err).slice(0,200); }
+    }catch(err){ q.status='error'; let m = String(err && err.message || err); if(/client token/i.test(m)) m = 'Upload permission was refused by the server. Press Refresh, log in again, and try once more; if it keeps happening, check the Blob storage in Vercel.'; q.error = m.slice(0,220); }
     refreshTPQ();
   }
   if(TPQ.every(q=>q.status==='done')){ toast('Tech packs uploaded'); TPQ=null; }

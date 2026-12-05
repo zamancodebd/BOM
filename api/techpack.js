@@ -13,8 +13,18 @@ const MAX_MB = Number(process.env.TECHPACK_MAX_MB || 100);
 
 module.exports = L.handler(async (req, res) => {
   if (req.method !== 'POST') throw L.httpError(405, 'Method not allowed');
-  if (!process.env.BLOB_READ_WRITE_TOKEN) throw L.httpError(500, 'File storage is not set up yet. In Vercel: Project → Storage → Create → Blob → connect it to this project, then redeploy.');
   const b = L.body(req);
+
+  // Quick check the page runs before uploading, so the person sees the real reason if something is missing
+  if (b.action === 'check') {
+    await L.requireUser(req, ['owner', 'editor']);
+    const t = process.env.BLOB_READ_WRITE_TOKEN || '';
+    if (!t) throw L.httpError(500, 'File storage is not connected. In Vercel: Project → Storage → Create → Blob (or open the existing Blob store) → Connect to project → tick Production, Preview and Development → Connect. Then Deployments → ⋯ → Redeploy.');
+    if (!/^vercel_blob_rw_/.test(t)) throw L.httpError(500, 'BLOB_READ_WRITE_TOKEN in Vercel does not look right (it should start with vercel_blob_rw_). Remove it and connect the Blob store to the project again, then redeploy.');
+    return res.status(200).json({ ok: true, maxMB: MAX_MB });
+  }
+
+  if (!process.env.BLOB_READ_WRITE_TOKEN) throw L.httpError(500, 'File storage is not set up yet. In Vercel: Project → Storage → Create → Blob → connect it to this project, then redeploy.');
 
   if (b.action === 'delete') {
     await L.requireUser(req, ['owner', 'editor']);
