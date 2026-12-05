@@ -108,6 +108,30 @@ button.danger{color:var(--red)}
 .loginbox{background:#fff;border-radius:12px;padding:26px 28px;width:min(380px,100%);display:flex;flex-direction:column;gap:12px}
 .loginbox label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .loginbox h2{margin:0}
+.chatcard{display:flex;flex-direction:column;padding:0;overflow:hidden}
+.chatlog{height:min(56vh,560px);overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px;background:#fafbfd}
+.chatempty{margin:auto;text-align:center;color:var(--muted);max-width:420px;line-height:1.6}
+.msg{display:flex;gap:8px;align-items:flex-start}
+.msg.me{justify-content:flex-end}
+.msg .bub{max-width:78%;padding:10px 13px;border-radius:14px;line-height:1.5;font-size:14px}
+.msg.me .bub{background:var(--accent);color:#fff;border-bottom-right-radius:4px}
+.msg.ai .bub{background:#fff;border:1px solid var(--line);border-bottom-left-radius:4px}
+.msg.ai .bub.err{border-color:var(--red);color:var(--red);background:var(--red-bg)}
+.msg .bub p{margin:0 0 8px}.msg .bub p:last-child{margin-bottom:0}.msg .bub ul{margin:4px 0 8px;padding-left:18px}.msg .bub li{margin:2px 0}
+.msg .av{width:28px;height:28px;border-radius:50%;background:#2b4c7e;color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.polinks{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.polinks a{font-size:12px;background:var(--blue-bg);color:var(--blue);padding:2px 8px;border-radius:10px;text-decoration:none}
+.typing{display:flex;gap:4px;align-items:center;min-height:20px}
+.typing span{width:7px;height:7px;border-radius:50%;background:#9aa3b2;animation:blink 1.2s infinite ease-in-out}
+.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
+@keyframes blink{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
+.chips{display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px 0}
+.chipq{font:inherit;font-size:12.5px;padding:5px 11px;border-radius:14px;border:1px solid #c9d6ea;background:#fff;color:var(--accent);cursor:pointer}
+.chipq:hover{background:var(--blue-bg)}
+.chatin{display:flex;gap:8px;padding:12px 16px 0;align-items:flex-end}
+.chatin textarea{flex:1;resize:none;min-height:40px;max-height:160px;padding:9px 11px;font-size:14px;border-radius:10px}
+.chatcard>.row{padding:0 16px 12px}
+body.ro .chatin textarea,body.ro .chatin button,body.ro .chipq{pointer-events:auto!important;opacity:1!important;background:#fff}
 .rep h3{margin:18px 0 8px}
 .rep .hdr{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;align-items:flex-start}
 .accmx td.c{text-align:center}.accmx .chip{cursor:pointer;min-width:62px}
@@ -1940,7 +1964,9 @@ function exportExcel(){
 }
 
 /* ================= View: AI assistant ================= */
-let AI = {scope:'open', busy:false, check:null, ask:null, question:'', error:'', done:{}};
+let AI = {scope:'open', busy:false, check:null, ask:null, question:'', error:'', done:{}, tab:'chat', chat:[]};
+try{ const c = JSON.parse(localStorage.getItem('tna-ai-chat')||'null'); if(c && Array.isArray(c.chat)) AI.chat = c.chat.slice(-40); }catch(e){}
+function saveChat(){ try{ localStorage.setItem('tna-ai-chat', JSON.stringify({chat:AI.chat.slice(-40)})); }catch(e){} }
 const AI_FIELDS_ACC = ACC.map(x=>x.key);
 function aiRows(scope){
   const T = todayISO();
@@ -1965,15 +1991,19 @@ function vAI(){
   if(MODE!=='online') return `<h2>AI assistant</h2><div class="card empty">The AI assistant works in the online version only (it needs the server). Open your dashboard website to use it.</div>`;
   const styles=[...new Set(Object.values(DB.orders).map(o=>o.style))].sort();
   const n = aiRows(AI.scope).length;
-  const C = AI.check, A = AI.ask;
-  const sev = {high:'red', medium:'amber', low:'grey'};
-  return `<h2>AI assistant</h2><p class="sub">Claude reads your PO lines and helps keep the data clean. It only suggests — nothing changes until you press Apply. Each request costs a few US cents on your Anthropic account.</p>
+  const scopeSel = `<select class="rw" style="pointer-events:auto;background:#fff" onchange="AI.scope=this.value;render()">
+      ${[['open','All open POs'],['60','FF in the next 60 days'],['all','All POs, including shipped'],...styles.map(s=>['style:'+s,'Style '+s])].map(([v,l])=>`<option value="${esc(v)}" ${AI.scope===v?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
+  return `<h2>AI assistant</h2><p class="sub">Chat with Claude about your orders, or let it check your data for mistakes. It only suggests — nothing changes until you press Apply. Each message costs a few US cents on your Anthropic account.</p>
+  <div class="row" style="margin-bottom:12px"><div class="tabs" style="margin:0"><button class="${AI.tab==='chat'?'on':''}" onclick="AI.tab='chat';render()">💬 Chat</button><button class="${AI.tab==='check'?'on':''}" onclick="AI.tab='check';render()">🔎 Check my data</button></div>
+    <span class="small muted">Looks at:</span> ${scopeSel} <span class="small muted">${n} PO lines</span></div>
   ${AI.error?`<div class="card" style="border-color:var(--red)">${esc(AI.error)}</div>`:''}
-  <div class="card"><h3>Check my data</h3>
-    <div class="row"><select class="rw" onchange="AI.scope=this.value;render()">
-      ${[['open','All open POs'],['60','FF in the next 60 days'],['all','All POs, including shipped'],...styles.map(s=>['style:'+s,'Style '+s])].map(([v,l])=>`<option value="${esc(v)}" ${AI.scope===v?'selected':''}>${esc(l)}</option>`).join('')}</select>
-      <span class="small muted">${n} PO lines</span>
-      <button class="btn primary rohide" ${AI.busy?'disabled':''} onclick="runAI('check')">${AI.busy==='check'?'Checking… (up to a minute)':'Check my data'}</button></div>
+  ${AI.tab==='chat' ? aiChatHTML() : aiCheckHTML()}`;
+}
+function aiCheckHTML(){
+  const C = AI.check; const sev = {high:'red', medium:'amber', low:'grey'};
+  return `<div class="card"><h3>Check my data</h3>
+    <p class="small muted">Claude reviews the PO lines selected above and lists problems with a suggested fix for each.</p>
+    <button class="btn primary rohide" ${AI.busy?'disabled':''} onclick="runAI('check')">${AI.busy==='check'?'Checking… (up to a minute)':'Check my data'}</button>
     ${C?`<p style="margin-top:12px">${esc(C.summary)}</p>
       ${C.issues.length?`<div class="tablewrap" style="max-height:560px"><table class="small"><thead><tr><th>Priority</th><th>PO line</th><th>Problem</th><th>What to do</th><th>Suggested fix</th><th></th></tr></thead><tbody>
       ${C.issues.map((i,k)=>{ const o=DB.orders[i.orderId]; const canApply = o && i.suggestedValue!=='' && i.field!=='other' && aiFieldOk(i.field); const st=AI.done[k];
@@ -1983,16 +2013,57 @@ function vAI(){
         <td>${i.field!=='other'&&i.suggestedValue?`<b>${esc(aiFieldLabel(i.field))}</b> → ${esc(i.suggestedValue)}`:''}</td>
         <td>${st?`<span class="chip ${st==='applied'?'green':'grey'}">${st}</span>`:`${canApply?`<button class="btn primary rohide" onclick="applyAI(${k})">Apply</button> `:''}<button class="btn rw" onclick="AI.done[${k}]='dismissed';render()">Dismiss</button>`}</td></tr>`; }).join('')}
       </tbody></table></div>`:'<p class="muted">No problems found.</p>'}`:''}
-  </div>
-  <div class="card"><h3>Ask a question</h3>
-    <p class="small muted">For example: "Which POs shipping in January still have fabric short?", "What should I chase this week?", "Summarise EFY27BSB98 for my manager".</p>
-    <textarea class="rw" id="aiQ" style="width:100%;min-height:60px;pointer-events:auto;background:#fff" placeholder="Type your question…" oninput="AI.question=this.value">${esc(AI.question)}</textarea>
-    <p><button class="btn primary rw" ${AI.busy?'disabled':''} onclick="runAI('ask')">${AI.busy==='ask'?'Thinking…':'Ask'}</button> <span class="small muted">Uses the PO lines selected above (${n}).</span></p>
-    ${A?`<div class="card" style="background:#fafbfd">${aiText(A.answer)}
-      ${A.orderIds?.length?`<p class="small"><b>PO lines:</b> ${A.orderIds.filter(id=>DB.orders[id]).map(id=>`<a href="javascript:openOrder('${esc(id)}')">${esc(DB.orders[id].po)} ${esc(DB.orders[id].colour)}</a>`).join(' · ')}</p>`:''}</div>`:''}
   </div>`;
 }
-function aiText(s){ return esc(s).split(/\n{2,}/).map(p=>`<p>${p.replace(/\n/g,'<br>')}</p>`).join(''); }
+const AI_STARTERS = ['What should I chase this week?', 'Which POs shipping in the next 30 days have something not booked?', 'Which styles have fabric short?', 'Summarise the order status for my manager'];
+function aiChatHTML(){
+  const last = AI.chat[AI.chat.length-1];
+  const chips = !AI.chat.length ? AI_STARTERS : (last && last.role==='assistant' && last.followUps ? last.followUps : []);
+  return `<div class="card chatcard">
+    <div class="chatlog" id="chatLog">
+      ${!AI.chat.length?`<div class="chatempty"><b>Ask anything about your orders.</b><br>Claude remembers the conversation, so you can ask follow-ups like “and which of those are navy?”.</div>`:''}
+      ${AI.chat.map((m,i)=>m.role==='user'
+        ? `<div class="msg me"><div class="bub">${esc(m.text).replace(/\n/g,'<br>')}</div></div>`
+        : `<div class="msg ai"><div class="av">AI</div><div class="bub ${m.error?'err':''}">${m.error?esc(m.text):aiText(m.text)}
+            ${m.orderIds?.length?`<div class="polinks">${m.orderIds.filter(id=>DB.orders[id]).slice(0,40).map(id=>`<a href="javascript:openOrder('${esc(id)}')">${esc(DB.orders[id].po)} ${esc(DB.orders[id].colour)}</a>`).join('')}</div>`:''}
+            ${m.error?`<div style="margin-top:6px"><button class="btn rw" onclick="retryChat()">Try again</button></div>`:''}</div></div>`).join('')}
+      ${AI.busy==='ask'?'<div class="msg ai"><div class="av">AI</div><div class="bub typing"><span></span><span></span><span></span></div></div>':''}
+    </div>
+    ${chips.length && !AI.busy?`<div class="chips">${chips.map(c=>`<button class="chipq rw" onclick="sendChat(${esc(JSON.stringify(c))})">${esc(c)}</button>`).join('')}</div>`:''}
+    <div class="chatin"><textarea class="rw" id="aiQ" rows="1" placeholder="Type a message…  (Enter to send, Shift+Enter for a new line)" oninput="AI.question=this.value;this.style.height='auto';this.style.height=Math.min(this.scrollHeight,160)+'px'" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat();}">${esc(AI.question)}</textarea>
+      <button class="btn primary rw" ${AI.busy?'disabled':''} onclick="sendChat()">Send</button></div>
+    <div class="row small muted" style="justify-content:space-between;margin-top:6px"><span>Claude sees the PO lines selected above. Answers can be wrong — check before acting.</span>
+      ${AI.chat.length?`<a href="javascript:newChat()">New chat</a>`:''}</div>
+  </div>`;
+}
+function scrollChat(){ const el=document.getElementById('chatLog'); if(el) el.scrollTop = el.scrollHeight; }
+async function sendChat(text){
+  if(AI.busy) return;
+  const q = String(text ?? AI.question).trim(); if(!q) return toast('Type a message first');
+  const history = AI.chat.filter(m=>!m.error).map(m=>({role:m.role, text:m.text}));
+  AI.chat.push({role:'user', text:q, t:Date.now()}); AI.question=''; AI.busy='ask'; AI.error=''; saveChat(); render(); scrollChat();
+  try{
+    const r = await api('/api/ai', {body:{mode:'ask', question:q, history, rows:aiRows(AI.scope)}});
+    AI.chat.push({role:'assistant', text:r.answer||'', orderIds:r.orderIds||[], followUps:(r.followUps||[]).slice(0,3), t:Date.now()});
+  }catch(e){ AI.chat.push({role:'assistant', text:e.message, error:true, t:Date.now()}); }
+  AI.busy=false; saveChat(); render(); scrollChat();
+  const box=document.getElementById('aiQ'); if(box) box.focus();
+}
+function retryChat(){
+  while(AI.chat.length && AI.chat[AI.chat.length-1].error) AI.chat.pop();
+  const lastUser = AI.chat.length && AI.chat[AI.chat.length-1].role==='user' ? AI.chat.pop() : null;
+  if(lastUser) sendChat(lastUser.text);
+}
+function newChat(){ if(AI.chat.length && !confirm('Start a new chat? This conversation will be cleared.')) return; AI.chat=[]; AI.question=''; saveChat(); render(); }
+function aiText(s){
+  // light formatting for chat replies: paragraphs, "- " bullets, **bold**
+  const inline = t => esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+  return String(s||'').split(/\n{2,}/).map(block=>{
+    const lines = block.split('\n');
+    if(lines.every(l=>/^\s*[-•*]\s+/.test(l))) return '<ul>'+lines.map(l=>'<li>'+inline(l.replace(/^\s*[-•*]\s+/,''))+'</li>').join('')+'</ul>';
+    return '<p>'+lines.map(inline).join('<br>')+'</p>';
+  }).join('');
+}
 function aiFieldOk(f){ return ['ff','pcsPerPack','desc','notes','delayReason','fabric.status'].includes(f) || /^acc\.[a-z]+\.status$/.test(f) && AI_FIELDS_ACC.includes(f.split('.')[1]); }
 function aiFieldLabel(f){ if(f.startsWith('acc.')) return (ACC.find(x=>x.key===f.split('.')[1])?.name||f)+' status'; return {ff:'FF date',pcsPerPack:'Pcs per pack',desc:'Description',notes:'Notes',delayReason:'Delay reason','fabric.status':'Fabric status'}[f]||f; }
 async function runAI(mode){

@@ -51,10 +51,11 @@ const CHECK_SCHEMA = {
 const ASK_SCHEMA = {
   type: 'object',
   properties: {
-    answer: { type: 'string', description: 'The answer in plain language. Short paragraphs or "- " bullet lines. No tables.' },
-    orderIds: { type: 'array', items: { type: 'string' }, description: 'Ids of the PO lines the answer refers to (max 40).' },
+    answer: { type: 'string', description: 'The reply, written like a helpful colleague in a chat: plain language, short paragraphs or "- " bullet lines, **bold** for key numbers or names. No tables.' },
+    orderIds: { type: 'array', items: { type: 'string' }, description: 'Ids of the PO lines the reply refers to (max 40).' },
+    followUps: { type: 'array', items: { type: 'string' }, description: 'Up to 3 short follow-up questions the merchandiser might ask next (each under 70 characters).' },
   },
-  required: ['answer', 'orderIds'],
+  required: ['answer', 'orderIds', 'followUps'],
   additionalProperties: false,
 };
 
@@ -76,12 +77,34 @@ module.exports = L.handler(async (req, res) => {
   if (!rows.length) throw L.httpError(400, 'No PO lines to look at');
   const question = String(b.question || '').slice(0, 2000);
   if (mode === 'ask' && !question.trim()) throw L.httpError(400, 'Type a question first');
+  // Earlier turns of the chat (oldest first). Keep it short: the last 16 turns, each capped.
+  const history = (Array.isArray(b.history) ? b.history : [])
+    .filter(t => t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string' && t.text.trim())
+    .slice(-16).map(t => ({ role: t.role, text: t.text.slice(0, 4000) }));
   await countUse(me.username);
 
   const data = JSON.stringify({ today: new Date().toISOString().slice(0, 10), poLines: rows, ...(b.extra && typeof b.extra === 'object' ? { other: b.extra } : {}) });
   const task = mode === 'check'
     ? 'Review these PO lines and list the problems worth fixing, most urgent first (at most 60). Look for: missing or odd FF dates; sizeSum not equal to units; pcsPerPack not matching the description (e.g. "2PK" but 1); accessories or fabric not booked / not in-house close to FF; FF passed but not shipped; the same PO appearing twice with conflicting data; colour or style names written inconsistently. Only suggest a value when the data supports it.'
-    : `Answer this question about the PO lines: ${question}`;
+    : question;
+
+  // Build the conversation: the data goes once, at the start; then the turns alternate user / assistant.
+  let messages;
+  if (mode === 'check') {
+    messages = [{ role: 'user', content: [ { type: 'text', text: '<data>\n' + data + '\n</data>' }, { type: 'text', text: task } ] }];
+  } else {
+    const turns = [];
+    for (const t of history) {
+      if (!turns.length && t.role !== 'user') continue;
+      if (turns.length && turns[turns.length - 1].role === t.role) turns[turns.length - 1].text += '\n\n' + t.text;
+      else turns.push({ ...t });
+    }
+    if (turns.length && turns[turns.length - 1].role === 'user') turns.pop();   // the new question follows an assistant reply
+    turns.push({ role: 'user', text: task });
+    messages = turns.map((t, i) => i === 0
+      ? { role: 'user', content: [ { type: 'text', text: '<data>\n' + data + '\n</data>' }, { type: 'text', text: t.text } ] }
+      : { role: t.role, content: t.text });
+  }
 
   const client = new Anthropic();   // reads ANTHROPIC_API_KEY
   let msg;
@@ -91,12 +114,10 @@ module.exports = L.handler(async (req, res) => {
       max_tokens: 16000,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
-      system: SYSTEM,
+      system: SYSTEM + (mode === 'ask' ? '\n\nThis is a chat. Reply to the latest message and use the earlier messages for context (e.g. "those POs", "and for navy?"). The data block at the start is the current state of the PO lines. If a question is unclear, give your best answer and say what you assumed, or ask one short question back.' : ''),
+      cache_control: { type: 'ephemeral' },
       output_config: { effort: mode === 'check' ? 'medium' : 'low', format: { type: 'json_schema', schema: mode === 'check' ? CHECK_SCHEMA : ASK_SCHEMA } },
-      messages: [{ role: 'user', content: [
-        { type: 'text', text: '<data>\n' + data + '\n</data>' },
-        { type: 'text', text: task },
-      ] }],
+      messages,
     });
     msg = await stream.finalMessage();
   } catch (e) {
