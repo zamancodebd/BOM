@@ -29,6 +29,12 @@ nav h1{font-size:15px;color:#fff;margin:18px 16px 14px;line-height:1.25}
 .spinner{width:42px;height:42px;border-radius:50%;border:4px solid #dfe5ef;border-top-color:var(--accent);animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 #loading .lmsg{font-size:14px;color:var(--ink);text-align:center;max-width:280px;white-space:pre-line}
+.navbtns{display:flex;gap:6px;margin:0 12px 10px}
+.navbtns .refresh{margin:0;flex:1}
+.savebtn{border-radius:8px;border:1px solid #3a4b6b;background:#26344d;color:#9fb3d1;cursor:pointer;font:inherit;font-size:13px;padding:8px 10px;white-space:nowrap}
+.savebtn.dirty{background:#f0b400;border-color:#f0b400;color:#1f2a3d;font-weight:600}
+.savebtn.err{background:#d64545;border-color:#d64545;color:#fff}
+.savebtn:disabled{opacity:.8;cursor:default}
 .refresh{display:flex;align-items:center;gap:8px;margin:0 12px 10px;padding:8px 12px;border-radius:8px;border:1px solid #3a4b6b;background:#26344d;color:#dce4f2;cursor:pointer;font:inherit;font-size:13px}
 .refresh:hover{background:#2f4060;color:#fff}
 .refresh .ic{display:inline-block;font-size:15px;line-height:1}
@@ -318,7 +324,7 @@ function splitPayload(p){
   push(); return parts;
 }
 function setSync(state, err=''){
-  SYNC.state=state; SYNC.error=err; const el=document.getElementById('syncState'); if(!el) return;
+  SYNC.state=state; SYNC.error=err; updateSaveBtn(); const el=document.getElementById('syncState'); if(!el) return;
   el.textContent = {saved:'All changes saved', saving:'Saving…', error:'Not saved — retrying'}[state] || '';
   el.style.color = state==='error' ? '#ff8a8a' : ''; el.title = err;
 }
@@ -330,6 +336,26 @@ async function loadRemote(){
   LAST_LOAD = new Date();
 }
 // Refresh button: save anything pending, then load the latest data everyone has saved
+// Save button: shows whether there are changes not yet stored, and saves them at once
+function pendingChanges(){ try{ return MODE==='online' && SNAP && DB ? diffDB().n : 0; }catch(e){ return 0; } }
+function updateSaveBtn(){
+  const b=document.getElementById('saveBtn'); if(!b) return;
+  if(MODE!=='online'){ b.style.display='none'; return; }
+  if(!canEdit()){ b.style.display='none'; return; }
+  const n = SYNC.state==='saved' ? pendingChanges() : 1;
+  b.classList.toggle('dirty', SYNC.state!=='saved' || n>0);
+  b.classList.toggle('err', SYNC.state==='error');
+  b.textContent = SYNC.state==='saving' ? '⏳ Saving…' : SYNC.state==='error' ? '⚠ Save again' : (n>0 ? '💾 Save' : '✓ Saved');
+  b.disabled = SYNC.state==='saving';
+}
+async function saveNow(){
+  if(MODE!=='online'){ save(); toast('Saved'); return; }
+  clearTimeout(SYNC.timer);
+  if(!pendingChanges() && SYNC.state==='saved'){ toast('Everything is already saved'); updateSaveBtn(); return; }
+  await syncNow();
+  if(SYNC.state==='saved') toast('Saved'); else toast('Could not save — '+(SYNC.error||'please try again'));
+}
+document.addEventListener('keydown', e=>{ if((e.ctrlKey||e.metaKey) && (e.key==='s'||e.key==='S')){ e.preventDefault(); saveNow(); } });
 async function manualRefresh(){
   if(window.__refreshing) return; window.__refreshing = true;
   const btn = document.querySelector('.refresh'); if(btn) btn.classList.add('spin');
@@ -414,7 +440,7 @@ async function boot(){
     if(!r.user){ hideLoading(); DB=blankDB(); showLogin(r.needsSetup, '', !!r.resetMode); return; }
     ME = r.user; document.getElementById('loadingMsg').textContent='Loading your orders…';
     await loadRemote(); render(); hideLoading();
-    setInterval(refreshRemote, 120000);
+    // no automatic reloading: the Refresh button loads the latest data when the user wants it
   }catch(e){
     hideLoading();
     if(e.status===404 || e.status===405 || !e.status){ MODE='local'; DB=load(); LAST_LOAD=new Date(); render(); return; }   // no API here: work in this browser
@@ -923,12 +949,13 @@ function go(v){ VIEW=v; location.hash=v; render(); window.scrollTo(0,0); }
 function renderNav(){
   const red = openOrders().filter(o=>alertOf(o).level==='red').length;
   $('#nav').innerHTML = `<h1>TNA Dashboard<small>Merchandising follow-up</small></h1>` +
-    `<button class="refresh" onclick="manualRefresh()" title="Save your changes and load the latest data"><span class="ic">⟳</span> Refresh<small>${LAST_LOAD?'updated '+LAST_LOAD.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):''}</small></button>` +
+    `<div class="navbtns"><button class="savebtn" id="saveBtn" onclick="saveNow()" title="Save your changes now (Ctrl+S)">💾 Save</button>` +
+    `<button class="refresh" onclick="manualRefresh()" title="Save your changes and load the latest data"><span class="ic">⟳</span> Refresh<small>${LAST_LOAD?'updated '+LAST_LOAD.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):''}</small></button>` + `</div>` +
     VIEWS.filter(([k])=>canEdit() || k!=='import').map(([k,l])=>`<button class="${VIEW===k?'on':''}" onclick="go('${k}')">${l}${k==='today'&&red?`<span class="badge">${red}</span>`:''}</button>`).join('') +
     (MODE==='online'
       ? `<div class="foot"><b style="color:#fff">${esc(ME?.name||'')}</b> · ${esc(ME?.role||'')}<br><span id="syncState"></span><br>${Object.keys(DB.orders).length} PO lines<br><a href="javascript:logout()" style="color:#9fc1ff">Log out</a></div>`
       : `<div class="foot">${Object.keys(DB.orders).length} PO lines saved<br>Data is kept in this browser</div>`);
-  if(MODE==='online') setSync(SYNC.state, SYNC.error);
+  if(MODE==='online') setSync(SYNC.state, SYNC.error); updateSaveBtn();
 }
 function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, report:vReport, tasks:vTasks, styleacc:vStyleAcc, techpacks:vTechpacks, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
 window.addEventListener('hashchange', ()=>{ const v=location.hash.slice(1); if(v && v!==VIEW){ VIEW=v; render(); } });
