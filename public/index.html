@@ -400,9 +400,9 @@ const TEST_STATUS = ['Sent','Mail Confirmation','Pass','Fail'];
 let DB = null;           // filled by boot()
 let MODE = 'local';      // 'local' = this browser only (file opened from disk); 'online' = Vercel + MongoDB
 let ME = null;           // logged-in user {username,name,role}
-const KINDS = ['orders','subs','tests','styleTasks','techpacks'], BLOBS = ['fabricBook','fabricStock','fabricMeta','settings','log','imported'];
+const KINDS = ['orders','subs','tests','styleTasks','techpacks','bookings'], BLOBS = ['fabricBook','fabricStock','fabricMeta','settings','log','imported'];
 let SNAP = null, SYNC = {timer:null, busy:false, again:false, state:'saved', error:''};
-function blankDB(){ return {orders:{}, subs:{}, tests:{}, styleTasks:{}, techpacks:{}, fabricBook:[], fabricStock:[], fabricMeta:{}, settings:{red:30, amber:45, inhouseBuffer:21, tolerance:98}, log:[], imported:{}}; }
+function blankDB(){ return {orders:{}, subs:{}, tests:{}, styleTasks:{}, techpacks:{}, bookings:{}, fabricBook:[], fabricStock:[], fabricMeta:{}, settings:{red:30, amber:45, inhouseBuffer:21, tolerance:98}, log:[], imported:{}}; }
 function load(){
   try{ const d = JSON.parse(localStorage.getItem(STORE_KEY)); if(d && d.orders) return Object.assign(blankDB(), d); }catch(e){}
   return blankDB();
@@ -756,7 +756,7 @@ function diffFields(a, b){
   return out;
 }
 // Fields the buyer's PO PDF owns ("mother data"): an Order Summary import never overwrites them once a PDF was imported.
-const PDF_FIELDS = ['style','desc','lineCode','sizes','units','pcs','pcsPerPack','cartons','perCarton','poInfo'];
+const PDF_FIELDS = ['style','desc','lineCode','sizes','units','pcs','pcsPerPack','cartons','perCarton','sizeInfo','poInfo'];
 function pdfPOs(){ const s=new Set(); Object.values(DB.orders).forEach(o=>{ if(o.pdfAt) s.add(o.po); }); return s; }
 function mergeOrders(list, source){
   let added=0, updated=0; const skipped=[], mismatches=[];
@@ -1068,15 +1068,17 @@ function parsePOPdfLines(lines){
     const pk = packParts.find(p=>p.po===po);
     const groups = {}; // pack|colour -> {sizes, cartons, perCarton}
     if(pk){
-      let pack = 'SOLID', colour = Object.keys(prodT)[0] || '';
+      let pack = 'SOLID', colour = Object.keys(prodT)[0] || '', curLine = '';
       for(const l of pk.lines){
         const pt = l.match(/PACK TYPE\s*:\s*([A-Z]+)/i); if(pt){ pack = /ratio/i.test(pt[1]) ? 'RATIO' : 'SOLID'; continue; }
         const cm = l.match(/^([A-Z][A-Z \/&]*?)\s+[A-Z]\d{6}\s+\d{5}\b/); if(cm) colour = cm[1].trim();
+        const lm = l.match(/\b([A-Z]\d{6})\s+\d{5}\s/); if(lm) curLine = lm[1];
         const m = l.match(/(\d{5})\s+(Age\s*\d+\s*(?:Years?)?|[A-Z0-9\/\-]{1,6})\s+((?:\d+\s+)*\d+)\s*$/i);
         if(!m) continue; const nums = m[3].split(/\s+/).map(Number); if(nums.length<3) continue;
         const total = nums[nums.length-1], outers = nums[nums.length-2], perOuter = nums[0];
         const key = pack+'|'+colour; const gr = groups[key] = groups[key] || {pack, colour, sizes:{}, cartons:0, perCarton:{}};
         const sk = sizeKey(m[2]); gr.sizes[sk]=(gr.sizes[sk]||0)+total; gr.cartons+=outers; gr.perCarton[sk]=perOuter;
+        (gr.sizeInfo=gr.sizeInfo||{})[sk] = {label:m[2].replace(/\s+/g,' ').trim(), line:curLine, packId:m[1], perCarton:perOuter, cartons:outers};
       }
     }
     if(!Object.keys(groups).length){
@@ -1091,7 +1093,7 @@ function parsePOPdfLines(lines){
       if(head.careCode) acc.care.code = head.careCode;
       orders.push({id:[po,gr.colour,gr.pack].join('|'), buyer:'MATALAN', season:head.season, style:head.style, desc:head.desc, po, ff:'',
         lineCode:head.lineCodes.join(', '), colour:gr.colour, pack:gr.pack, sizes:gr.sizes, units, pcsPerPack:head.pcsPerPack, pcs:units*head.pcsPerPack,
-        cartons:gr.cartons, perCarton:gr.perCarton, poDate:head.poDate, acc, fabric:{status:'pending'}, src:'PO PDF',
+        cartons:gr.cartons, perCarton:gr.perCarton, sizeInfo:gr.sizeInfo||null, poDate:head.poDate, acc, fabric:{status:'pending'}, src:'PO PDF',
         poInfo:{priceTicket:head.priceTicket, hanger:head.hangerCode, care:head.careCode, composition:head.composition, brand:head.brand, port:head.port, terms:head.terms, shipMethod:head.shipMethod, packInstruction:head.packInstruction, dept:head.dept}});
     });
   });
@@ -1101,14 +1103,14 @@ async function parsePOPdf(file){ const lines = await pdfLines(await file.arrayBu
 
 /* ================= UI: navigation ================= */
 const VIEWS = [
-  ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['report','Style report'],['tasks','Style tasks'],['styleacc','Style accessories'],['techpacks','Tech packs'],['acc','Accessories'],['fabric','Fabric'],['subs','Samples & trims'],
+  ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['report','Style report'],['tasks','Style tasks'],['styleacc','Style accessories'],['techpacks','Tech packs'],['acc','Accessories'],['fabric','Fabric'],['bookings','Booking forms'],
   ['tests','Tests'],['ship','Inspection & shipment'],['import','Import / export'],['settings','Settings']
 ];
 const NAV_GROUPS = [
   ['Daily',               [['today'],['ai']]],
   ['Orders & styles',     [['orders'],['styles'],['report'],['tasks'],['techpacks']]],
-  ['Materials',           [['styleacc'],['acc'],['fabric']]],
-  ['Quality & shipment',  [['subs'],['tests'],['ship']]],
+  ['Materials',           [['styleacc'],['acc'],['bookings'],['fabric']]],
+  ['Quality & shipment',  [['tests'],['ship']]],
   ['Data',                [['import'],['settings']]],
 ];
 const VIEW_NAME = Object.fromEntries(VIEWS); const VIEW_GROUP = {}; NAV_GROUPS.forEach(([g,items])=>items.forEach(([k])=>VIEW_GROUP[k]=g));
@@ -1157,7 +1159,7 @@ function renderNav(){
       : `<div class="foot"><div class="av">TNA</div><div>${Object.keys(DB.orders).length} PO lines saved<br>Data is kept in this browser</div></div>`);
   if(MODE==='online') setSync(SYNC.state, SYNC.error); updateSaveBtn();
 }
-function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, report:vReport, tasks:vTasks, styleacc:vStyleAcc, techpacks:vTechpacks, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
+function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, report:vReport, tasks:vTasks, styleacc:vStyleAcc, techpacks:vTechpacks, acc:vAcc, fabric:vFabric, bookings:vBookings, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
 window.addEventListener('hashchange', ()=>{ const v=location.hash.slice(1); if(v && v!==VIEW){ VIEW=v; render(); } });
 
 function alertChip(a){ if(a.level==='cancelled') return '<span class="chip grey">Cancelled</span>'; if(a.level==='shipped') return '<span class="chip grey">Shipped</span>'; if(a.level==='late') return '<span class="chip red">Past FF</span>'; if(a.level==='red') return '<span class="chip red">Red</span>'; if(a.level==='amber') return '<span class="chip amber">Warning</span>'; return '<span class="chip green">OK</span>'; }
@@ -1179,7 +1181,7 @@ function vToday(){
   const late = withA.filter(x=>x.a.level==='late').sort((a,b)=>a.a.days-b.a.days);
   const next30 = withA.filter(x=>x.a.days!=null && x.a.days>=0 && x.a.days<=30);
   const noFF = open.filter(o=>!o.ff);
-  const subsPending = Object.values(DB.subs).filter(s=>['Sent','Resubmit'].includes(s.status) && (!s.date || s.date>=addDays(T,-45))).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  const bkDue = bookingsDue().filter(g=>g.days<=7);
   const testsOpen = Object.values(DB.tests).filter(t=>/fail|sent|mail/i.test(t.status));
   const pcsOpen = open.reduce((s,o)=>s+(o.pcs||0),0);
   const row = ({o,a}) => `<tr class="click" onclick="openOrder('${esc(o.id)}')"><td><span class="dot ${a.level}"></span></td><td>${esc(o.style)}</td><td>${esc(o.po)}</td><td>${esc(o.colour)} <span class="muted small">${esc(o.pack)}</span></td><td>${showDate(o.ff)}</td><td class="num">${daysCell(a.days)}</td><td class="small" style="white-space:normal">${esc(a.reasons.join(' · '))}</td></tr>`;
@@ -1192,7 +1194,7 @@ function vToday(){
     <div class="kpi amber" onclick="F.alert='amber';go('orders')"><div class="v">${amber.length}</div><div class="l">Warnings</div></div>
     <div class="kpi" onclick="F.alert='30';go('orders')"><div class="v">${next30.length}</div><div class="l">POs with FF in next 30 days</div></div>
     <div class="kpi"><div class="v">${fmt(pcsOpen)}</div><div class="l">Pieces still to ship (${open.length} PO lines)</div></div>
-    <div class="kpi" onclick="go('subs')"><div class="v">${subsPending.length}</div><div class="l">Samples / trims awaiting buyer</div></div>
+    <div class="kpi ${bkDue.some(g=>g.days<0)?'red':''}" onclick="BK.win='7';go('bookings')"><div class="v">${bkDue.length}</div><div class="l">Accessory bookings due (${BK_LEAD} days before FF)</div></div>
     <div class="kpi" onclick="go('tests')"><div class="v">${testsOpen.length}</div><div class="l">Tests open or failed</div></div>
   </div>
   <div class="card"><h3>Red alerts — act now</h3>${tbl(red,'No red alerts. Good.')}</div>
@@ -1202,7 +1204,7 @@ function vToday(){
     <div class="tablewrap" style="max-height:360px"><table><thead><tr><th>Style</th><th>PO</th><th>Colour / pack</th><th>FF date</th><th class="num">Units</th><th></th></tr></thead><tbody>${late.map(({o})=>`<tr><td>${esc(o.style)}</td><td class="click" onclick="openOrder('${esc(o.id)}')"><a>${esc(o.po)}</a></td><td>${esc(o.colour)} <span class="muted small">${esc(o.pack)}</span></td><td>${showDate(o.ff)}</td><td class="num">${fmt(o.units)}</td><td><button class="btn" onclick="shipOnFF('${esc(o.id)}')">Shipped on FF date</button></td></tr>`).join('')}</tbody></table></div>
     <p><button class="btn" onclick="if(confirm('Mark all ${late.length} as shipped in full on their FF date?')) shipOnFF(null)">Mark all ${late.length} shipped on their FF date</button></p></div>`:''}
   <div class="grid2">
-    <div class="card"><h3>Waiting for buyer comments (oldest first)</h3>${subsPending.length?`<table><thead><tr><th>Sent</th><th>Style</th><th>Item</th><th>Colour</th><th class="num">Days</th></tr></thead><tbody>${subsPending.slice(0,15).map(s=>`<tr><td>${showDate(s.date)}</td><td>${esc(s.style)}</td><td>${esc(s.item)}</td><td>${esc(s.colour)}</td><td class="num">${daysBetween(s.date,T)??''}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">Nothing waiting.</p>'}</div>
+    <div class="card"><h3>Accessory bookings due</h3>${bkDue.length?`<table><thead><tr><th>Book by</th><th>Style</th><th>Accessory</th><th class="num">POs</th><th class="num">Days</th></tr></thead><tbody>${bkDue.slice(0,15).map(g=>`<tr class="click" onclick="BK.win='7';BK.acc='${g.acc}';go('bookings')"><td>${showDate(g.due)}</td><td>${esc(g.style)}</td><td>${esc(accName(g.acc))}</td><td class="num">${g.orders.length}</td><td class="num">${bkDays(g.days)}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">Nothing due in the next 7 days.</p>'}</div>
     <div class="card"><h3>Needs your input</h3><ul class="list">
       ${noFF.length?`<li><b>${noFF.length}</b> PO lines have no FF date — <a href="#orders" onclick="F.alert='noff';go('orders')">add them</a></li>`:''}
       ${testsOpen.filter(t=>/fail/i.test(t.status)).map(t=>`<li class="small">Test <b>failed</b>: ${esc(t.style)} ${esc(t.colour)} ${esc(t.item)} (${showDate(t.date)})</li>`).join('')}
@@ -1765,6 +1767,7 @@ function renameStyle(from, to){
   Object.values(DB.techpacks||{}).forEach(t=>{ if(t.style===from) t.style=to; });
   const same = s => normStyle(s||'')===normStyle(from);
   Object.values(DB.subs||{}).forEach(x=>{ if(same(x.style)){ x.style=to; x.manual=true; } });
+  Object.values(DB.bookings||{}).forEach(x=>{ if(same(x.style)) x.style=to; });
   Object.values(DB.tests||{}).forEach(x=>{ if(same(x.style)){ x.style=to; x.manual=true; } });
   if(styleAccSel(to)) applyStyleAccToOrders(to);
   logChange(`Style renamed ${from} → ${to} (${n} PO lines)`);
@@ -1961,7 +1964,7 @@ function vReport(){
   const ts = styleTaskSummary(g);
   const tp = tpLatest(st);
   const same = s2 => normStyle(s2||'').includes(normStyle(st)) || (coreStyle(st).length>=4 && normStyle(s2||'').includes(coreStyle(st)));
-  const subs = Object.values(DB.subs||{}).filter(x=>same(x.style)).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const bks = Object.values(DB.bookings||{}).filter(x=>same(x.style)).sort((a,b)=>(b.created||'').localeCompare(a.created||''));
   const tests = Object.values(DB.tests||{}).filter(x=>same(x.style)).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
   const lab = {pending:'Not booked',booked:'Booked',inhouse:'In-house',na:'—'};
   return `<div class="rep">
@@ -1998,7 +2001,7 @@ function vReport(){
   </tbody></table><p class="small noprint"><a href="#tasks" onclick="TF.q='${esc(st)}';go('tasks');return false">Open in Style tasks to tick them</a></p></div>
 
   <div class="grid2">
-    <div class="card"><h3>Samples & trims sent (${subs.length})</h3>${subs.length?`<table class="small"><thead><tr><th>Sent</th><th>Item</th><th>Colour</th><th>Status</th></tr></thead><tbody>${subs.slice(0,25).map(x=>`<tr><td>${showDate(x.date)}</td><td>${esc(x.item)}</td><td>${esc(x.colour)}</td><td>${esc(x.status)}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">None recorded.</p>'}</div>
+    <div class="card"><h3>Booking forms (${bks.length})</h3>${bks.length?`<table class="small"><thead><tr><th>Accessory</th><th>Booking no.</th><th>Date</th><th>Supplier</th><th>Status</th></tr></thead><tbody>${bks.map(b=>`<tr class="click" onclick="BK.open='${b.id}';go('bookings')"><td>${esc(b.accName)}</td><td>${esc(b.bookingNo||'—')}</td><td>${showDate(b.bookingDate)}</td><td>${esc(b.supplierName)}</td><td><span class="chip ${b.status==='sent'?'booked':'pending'}">${b.status==='sent'?'Sent':'Draft'}</span></td></tr>`).join('')}</tbody></table>`:'<p class="muted">No booking forms yet.</p>'}</div>
     <div class="card"><h3>Tests (${tests.length})</h3>${tests.length?`<table class="small"><thead><tr><th>Date</th><th>Item</th><th>Colour</th><th>Status</th></tr></thead><tbody>${tests.slice(0,25).map(x=>`<tr><td>${showDate(x.date)}</td><td>${esc(x.item)}</td><td>${esc(x.colour)}</td><td>${esc(x.status)}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">None recorded.</p>'}</div>
   </div></div>`;
 }
@@ -2048,7 +2051,271 @@ function cycleAcc(id,k){ const o=DB.orders[id]; o.acc=o.acc||newAcc(); const a=o
   o.history=o.history||[]; o.history.unshift({t:new Date().toISOString(), what:`${ACC.find(x=>x.key===k).name}: ${old} → ${a.status}`}); save(); refreshList(); renderNav(); }
 function cycleFab(id){ const o=DB.orders[id]; o.fabric=o.fabric||{}; const old=fabricState(o); o.fabric.override=NEXT[old]; o.fabric.status=NEXT[old]; o.history=o.history||[]; o.history.unshift({t:new Date().toISOString(), what:`Fabric: ${old} → ${o.fabric.status}`}); save(); refreshList(); renderNav(); }
 
-/* ================= View: Samples & trims ================= */
+/* ================= View: Booking forms (accessory booking sheets for suppliers) ================= */
+const BK_LEAD = 45;   // book accessories this many days before the FF date
+let BK = {open:null, acc:'', q:'', win:'30', create:null, editPO:false};
+function accName(k){ if(String(k).startsWith('x:')) return String(k).slice(2); return (ACC.find(x=>x.key===k)||{}).name || k; }
+function isCartonAcc(k, name){ return k==='carton' || /carton/i.test(name||''); }
+function bookMemo(k){ DB.settings.bookMemo = DB.settings.bookMemo || {}; return DB.settings.bookMemo[k] = DB.settings.bookMemo[k] || {items:{}}; }
+function bkDays(d){ if(d==null) return ''; return `<span class="days ${d<0?'red':d<=7?'amber':''}">${d<0?(-d)+' late':d}</span>`; }
+function bookingPOs(b){ return [...new Set((b.lines||[]).map(l=>l.po))]; }
+function sizeKeysOf(o){ return Object.keys(o.sizes||{}).filter(k=>(+o.sizes[k]||0)>0).sort((a,b)=>sizeOrder(a)-sizeOrder(b)); }
+function isKids(o){ return Object.keys(o.sizes||{}).some(k=>/^\d+Y$/.test(k)) || /\b(BOYS?|GIRLS?|KIDS?|INFANTS?|TODDLER|AGE)\b/i.test(o.desc||''); }
+function sizeLabel(o, k){
+  const si = o.sizeInfo?.[k]; if(si?.label) return si.label;
+  const age = (k.match(/(\d+)Y$/)||[])[1];
+  if(age && isKids(o)) return `Age ${age} Years`;
+  return k.includes('/') ? k.split('/')[0] : k;
+}
+function descWithColour(o){ const d=String(o.desc||'').trim(), c=String(o.colour||'').trim(); return c && !d.toUpperCase().includes(c.toUpperCase()) ? (d+' '+c).trim() : d; }
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function dShort(d){ if(!/^\d{4}-\d{2}-\d{2}$/.test(d||'')) return d||''; const [y,m,dd]=d.split('-'); return `${+dd}-${MON[+m-1]}`; }
+function dFF(d){ if(!/^\d{4}-\d{2}-\d{2}$/.test(d||'')) return d||''; const [y,m,dd]=d.split('-'); return `${dd}/${MON[+m-1]}/${y.slice(2)}`; }
+
+// Which style + accessory pairs still need a booking form (open POs, accessory not booked, no form yet)
+function bookingsDue(){
+  const done = new Set(); Object.values(DB.bookings||{}).forEach(b=>(b.orderIds||[]).forEach(id=>done.add(id+'|'+b.acc)));
+  const groups = {}; const T = todayISO();
+  openOrders().forEach(o=>{ if(!o.ff) return;
+    ACC.forEach(x=>{ if(accStatus(o,x.key)!=='pending' || done.has(o.id+'|'+x.key)) return;
+      const k=o.style+'|'+x.key; const g=groups[k]=groups[k]||{style:o.style, acc:x.key, orders:[], ff:o.ff};
+      g.orders.push(o); if(o.ff<g.ff) g.ff=o.ff; }); });
+  return Object.values(groups).map(g=>{ const due=addDays(g.ff,-BK_LEAD); return {...g, due, days:daysBetween(T,due)}; })
+    .sort((a,b)=>a.due.localeCompare(b.due) || a.style.localeCompare(b.style) || accName(a.acc).localeCompare(accName(b.acc)));
+}
+
+function buildLines(b){
+  const carton = isCartonAcc(b.acc, b.accName); const lines=[];
+  b.orderIds.map(id=>DB.orders[id]).filter(Boolean).sort((a,c)=>(a.ff||'').localeCompare(c.ff||'') || a.po.localeCompare(c.po) || a.colour.localeCompare(c.colour)).forEach(o=>{
+    sizeKeysOf(o).forEach(k=>{ const si=o.sizeInfo?.[k]||{}; const units=+o.sizes[k]||0;
+      lines.push({orderId:o.id, po:o.po, ff:o.ff||'', colour:o.colour, lineCode: si.line || String(o.lineCode||'').split(',')[0].trim(), packId: si.packId||'',
+        size:sizeLabel(o,k), qty: carton ? units : units*(o.pcsPerPack||1), per: carton ? (si.perCarton || o.perCarton?.[k] || b.defPer || '') : (b.defPer || 1),
+        itemCode:b.defItem||'', descMeasure:b.defDesc||'', remarks:''});
+    }); });
+  return lines;
+}
+function calcBook(b, l){
+  if(l.manualQty) return l.bookQty;
+  const q=+l.qty||0, p=+l.per||0;
+  if(isCartonAcc(b.acc,b.accName)) return p>0 ? Math.ceil(q/p) + (+b.extra||0) : '';
+  return Math.ceil(q*(p||1)*(1+(+b.extra||0)/100));
+}
+function createBooking(style, acc, orderIds, accLabel){
+  const name = accLabel || accName(acc); const memo = bookMemo(acc); const carton = isCartonAcc(acc,name);
+  const ff = orderIds.map(id=>DB.orders[id]?.ff).filter(Boolean).sort()[0]||'';
+  const b = {id:'bk'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), acc, accName:name, style, orderIds:[...orderIds], status:'draft', created:new Date().toISOString(),
+    createdBy:ME?.username||'', bookingNo:'', bookingDate:todayISO(), due: ff?addDays(ff,-BK_LEAD):'',
+    title: memo.title || (carton ? 'CARTON BOOKING FORMAT' : name.toUpperCase()+' BOOKING FORMAT'),
+    supplierName:memo.supplierName||'', supplierCode:memo.supplierCode||'', remarks:memo.remarks||'',
+    extra: memo.extra!=null ? memo.extra : (carton?1:3), defItem:'', defDesc:'', defPer:''};
+  b.lines = buildLines(b); DB.bookings[b.id]=b; return b;
+}
+function makeDraft(style, acc){
+  const g = bookingsDue().find(x=>x.style===style && x.acc===acc); if(!g) return;
+  const b = createBooking(style, acc, g.orders.map(o=>o.id)); save(); logChange(`Booking form draft: ${b.accName} for ${style} (${g.orders.length} PO lines)`);
+  BK.open=b.id; render(); window.scrollTo(0,0);
+}
+function makeAllDrafts(){
+  const list = bkDueShown(); if(!list.length) return;
+  if(!confirm(`Make ${list.length} draft booking forms (one per style and accessory shown)?`)) return;
+  list.forEach(g=>createBooking(g.style, g.acc, g.orders.map(o=>o.id))); save(); logChange(`Booking form drafts made: ${list.length}`); toast(`${list.length} drafts made`); render();
+}
+function bkDueShown(){ const q=BK.q.toLowerCase(); return bookingsDue().filter(g=>(!BK.acc||g.acc===BK.acc) && (!q||g.style.toLowerCase().includes(q)) && (BK.win==='all' || g.days<=+BK.win)); }
+
+function vBookings(){
+  if(BK.open && DB.bookings[BK.open]) return bookingEditor(DB.bookings[BK.open]);
+  BK.open=null;
+  return `<h2>Booking forms</h2><p class="sub">Accessory booking sheets for your suppliers. Book every style + PO ${BK_LEAD} days before its FF date. PO details fill in by themselves; type the rest, then export to Excel or PDF.</p>
+  <div class="row" style="margin-bottom:12px"><input type="search" placeholder="Search style, booking no., supplier…" value="${esc(BK.q)}" oninput="BK.q=this.value;refreshBK()">
+   <select onchange="BK.acc=this.value;refreshBK()"><option value="">All accessories</option>${ACC.map(x=>`<option value="${x.key}" ${BK.acc===x.key?'selected':''}>${x.name}</option>`).join('')}</select>
+   ${canEdit()?`<button class="btn primary" onclick="BK.create={style:'',acc:'carton',other:'',ids:null};refreshBK()">+ New booking form</button>`:''}</div>
+  <div id="bkbody">${bkBody()}</div>`;
+}
+function refreshBK(){ const el=$('#bkbody'); if(el) el.innerHTML=bkBody(); else render(); }
+function bkBody(){
+  const q=BK.q.toLowerCase(); const due=bkDueShown();
+  const forms=Object.values(DB.bookings||{}).filter(b=>(!BK.acc||b.acc===BK.acc) && (!q||[b.style,b.bookingNo,b.supplierName,b.accName,...bookingPOs(b)].join(' ').toLowerCase().includes(q)))
+    .sort((a,b)=>(b.created||'').localeCompare(a.created||''));
+  return `${BK.create?bkCreateCard():''}
+  <div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">To book (${due.length})</h3>
+    <div class="row"><select onchange="BK.win=this.value;refreshBK()">${[['7','Due in 7 days or late'],['30','Due in 30 days or late'],['60','Due in 60 days or late'],['all','All open POs']].map(([v,l])=>`<option value="${v}" ${BK.win===v?'selected':''}>${l}</option>`).join('')}</select>
+    ${canEdit()&&due.length&&due.length<=40?`<button class="btn" onclick="makeAllDrafts()">Make drafts for all ${due.length}</button>`:''}</div></div>
+    <p class="small muted" style="margin:6px 0 10px">Accessories still "Not booked" on open POs with no booking form yet. Book by = earliest FF date − ${BK_LEAD} days.</p>
+    ${due.length?`<div class="tablewrap" style="max-height:420px"><table><thead><tr><th>Book by</th><th class="num">Days</th><th>Style</th><th>Accessory</th><th>POs</th><th>First FF</th><th></th></tr></thead><tbody>
+    ${due.map(g=>`<tr><td>${showDate(g.due)}</td><td class="num">${bkDays(g.days)}</td><td><b>${esc(g.style)}</b></td><td>${esc(accName(g.acc))}</td><td class="small">${esc([...new Set(g.orders.map(o=>o.po))].join(', '))}</td><td>${showDate(g.ff)}</td>
+      <td>${canEdit()?`<button class="btn" onclick="makeDraft('${esc(g.style)}','${g.acc}')">Make draft</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">Nothing to book in this window.</p>'}</div>
+  <div class="card"><h3>Booking forms (${forms.length})</h3>
+    ${forms.length?`<div class="tablewrap"><table><thead><tr><th>Status</th><th>Booking no.</th><th>Accessory</th><th>Style</th><th>POs</th><th>Booking date</th><th>Book by</th><th>Supplier</th><th class="num">Booking qty</th><th></th></tr></thead><tbody>
+    ${forms.map(b=>`<tr class="click" onclick="BK.open='${b.id}';render();window.scrollTo(0,0)"><td><span class="chip ${b.status==='sent'?'booked':'pending'}">${b.status==='sent'?'Sent':'Draft'}</span></td><td>${esc(b.bookingNo||'—')}</td><td>${esc(b.accName)}</td><td><b>${esc(b.style)}</b></td>
+      <td class="small">${esc(bookingPOs(b).join(', '))}</td><td>${showDate(b.bookingDate)}</td><td>${showDate(b.due)}</td><td>${esc(b.supplierName)}</td><td class="num">${fmt(b.lines.reduce((t,l)=>t+(+calcBook(b,l)||0),0))}</td>
+      <td><a href="javascript:void 0">Open</a></td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No booking forms yet. Use "Make draft" above or "+ New booking form".</p>'}</div>`;
+}
+
+// ---- new form: pick style, accessory and POs
+function bkCreateCard(){
+  const c=BK.create; const styles=[...new Set(openOrders().map(o=>o.style))].sort();
+  const sel = c.style ? styleAccSel(c.style) : null;
+  const accOpts = [...ACC].sort((a,b)=>(sel?(sel.includes(b.key)-sel.includes(a.key)):0));
+  const ords = c.style ? Object.values(DB.orders).filter(o=>o.style===c.style && o.status!=='cancelled').sort((a,b)=>(a.ff||'').localeCompare(b.ff||'')||a.po.localeCompare(b.po)) : [];
+  if(c.style && !c.ids) c.ids = ords.filter(o=>!isShipped(o)).map(o=>o.id);
+  return `<div class="card" style="border:2px solid var(--blue)"><h3>New booking form</h3>
+  <div class="row" style="gap:14px;align-items:flex-end;flex-wrap:wrap">
+    <label class="small">Style<br><select onchange="BK.create.style=this.value;BK.create.ids=null;refreshBK()"><option value="">Choose a style…</option>${styles.map(s=>`<option ${c.style===s?'selected':''}>${esc(s)}</option>`).join('')}</select></label>
+    <label class="small">Accessory<br><select onchange="BK.create.acc=this.value;refreshBK()">${accOpts.map(x=>`<option value="${x.key}" ${c.acc===x.key?'selected':''}>${x.name}${sel&&sel.includes(x.key)?' ✓':''}</option>`).join('')}<option value="other" ${c.acc==='other'?'selected':''}>Other item (type a name)…</option></select></label>
+    ${c.acc==='other'?`<label class="small">Item name<br><input value="${esc(c.other)}" placeholder="e.g. Tissue paper" oninput="BK.create.other=this.value"></label>`:''}
+  </div>
+  ${sel?'<p class="small muted">✓ = in this style\'s accessory list (Style accessories page).</p>':''}
+  ${c.style?`<p class="small" style="margin:10px 0 4px"><b>POs to include</b> <a href="javascript:void 0" onclick="BK.create.ids=${JSON.stringify(ords.map(o=>o.id)).replace(/"/g,'&quot;')};refreshBK()">all</a> · <a href="javascript:void 0" onclick="BK.create.ids=[];refreshBK()">none</a></p>
+    <div class="row" style="flex-wrap:wrap;gap:6px 16px">${ords.map(o=>`<label class="small" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" class="rw" style="pointer-events:auto" ${c.ids.includes(o.id)?'checked':''} onchange="bkToggleNew('${esc(o.id)}',this.checked)"> ${esc(o.po)} · ${esc(o.colour)} · FF ${showDate(o.ff)||'—'}${isShipped(o)?' <span class="muted">(shipped)</span>':''}</label>`).join('')}</div>`:''}
+  <div class="row" style="margin-top:12px"><button class="btn primary" onclick="bkCreate()">Make draft</button><button class="btn" onclick="BK.create=null;refreshBK()">Cancel</button></div></div>`;
+}
+function bkToggleNew(id, on){ const c=BK.create; c.ids=(c.ids||[]).filter(x=>x!==id); if(on) c.ids.push(id); }
+function bkCreate(){
+  const c=BK.create; if(!c.style) return alert('Choose a style first.');
+  if(!c.ids?.length) return alert('Tick at least one PO.');
+  let acc=c.acc, label='';
+  if(acc==='other'){ label=String(c.other||'').trim(); if(!label) return alert('Type the item name.'); acc='x:'+label; }
+  const b=createBooking(c.style, acc, c.ids, label); save(); logChange(`Booking form draft: ${b.accName} for ${c.style}`);
+  BK.create=null; BK.open=b.id; render(); window.scrollTo(0,0);
+}
+
+// ---- editor
+function bookingEditor(b){
+  const carton=isCartonAcc(b.acc,b.accName); const ed=canEdit(); const dis=ed?'':'disabled';
+  const inp=(f,v,w,type='text',ph='')=>`<input type="${type}" value="${esc(v??'')}" placeholder="${esc(ph)}" style="width:${w}px" ${dis} onchange="bkSet('${b.id}','${f}',this.value)">`;
+  const totQ=b.lines.reduce((t,l)=>t+(+l.qty||0),0), totB=b.lines.reduce((t,l)=>t+(+calcBook(b,l)||0),0);
+  const ords=Object.values(DB.orders).filter(o=>o.style===b.style && o.status!=='cancelled').sort((a,c)=>(a.ff||'').localeCompare(c.ff||'')||a.po.localeCompare(c.po));
+  const cell=(i,f,v,w,type='text')=>`<td><input type="${type}" value="${esc(v??'')}" style="width:${w}px" ${dis} onchange="bkLine('${b.id}',${i},'${f}',this.value)"></td>`;
+  return `<p class="noprint"><a href="javascript:void 0" onclick="BK.open=null;BK.editPO=false;render()">← All booking forms</a></p>
+  <div class="row" style="justify-content:space-between;align-items:flex-start"><div><h2 style="margin-bottom:2px">${esc(b.accName)} booking · ${esc(b.style)}</h2>
+    <p class="sub" style="margin:0"><span class="chip ${b.status==='sent'?'booked':'pending'}">${b.status==='sent'?'Sent to supplier '+showDate(b.sentDate):'Draft'}</span> · Book by ${showDate(b.due)||'—'} ${b.due?bkDays(daysBetween(todayISO(),b.due)):''} · ${b.lines.length} lines · POs ${esc(bookingPOs(b).join(', '))}</p></div>
+    <div class="row"><button class="btn" onclick="bkExcel('${b.id}')">Export Excel</button><button class="btn" onclick="bkPdf('${b.id}')">Export PDF</button>
+    ${ed?(b.status==='sent'?`<button class="btn" onclick="bkStatus('${b.id}','draft')">Back to draft</button>`:`<button class="btn primary" onclick="bkStatus('${b.id}','sent')">Mark as sent to supplier</button>`)+`<button class="btn" style="color:var(--red)" onclick="bkDelete('${b.id}')">Delete</button>`:''}</div></div>
+  <div class="card"><h3>Booking details</h3>
+   <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
+    <label class="small">Sheet title<br>${inp('title',b.title,300)}</label>
+    <label class="small">Booking no.<br>${inp('bookingNo',b.bookingNo,120,'text','e.g. 7169367')}</label>
+    <label class="small">Booking date<br>${inp('bookingDate',b.bookingDate,140,'date')}</label>
+    <label class="small">Supplier name<br>${inp('supplierName',b.supplierName,220)}</label>
+    <label class="small">Supplier code<br>${inp('supplierCode',b.supplierCode,100)}</label>
+    <label class="small">Remarks (all lines)<br>${inp('remarks',b.remarks,160,'text','e.g. PREPARATION')}</label>
+    <label class="small">${carton?'Extra cartons per size':'Extra % (wastage)'}<br>${inp('extra',b.extra,90,'number')}</label>
+   </div>
+   ${ed?`<div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+    <span class="small muted" style="width:100%">Fill every line at once (you can still change single lines in the table):</span>
+    <label class="small">Item code<br><input id="bkDefItem" value="${esc(b.defItem||'')}" style="width:150px" placeholder="e.g. MLN-CARTOND1" onchange="bkMemoFill()"></label>
+    <label class="small">Description &amp; measurement<br><input id="bkDefDesc" value="${esc(b.defDesc||'')}" style="width:280px" placeholder="e.g. 5 PLY BDCM CARTON 59.5X38X37.5 CM"></label>
+    <label class="small">${carton?'Qty per carton':'Qty per garment'}<br><input id="bkDefPer" type="number" value="${esc(b.defPer||'')}" style="width:90px" placeholder="${carton?'from PO':'1'}"></label>
+    <button class="btn" onclick="bkApply('${b.id}')">Apply to all lines</button></div>`:''}
+  </div>
+  ${ed?`<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">POs in this form</h3><button class="btn" onclick="BK.editPO=!BK.editPO;render()">${BK.editPO?'Close':'Change POs'}</button></div>
+    ${BK.editPO?`<div class="row" style="flex-wrap:wrap;gap:6px 16px;margin-top:10px">${ords.map(o=>`<label class="small" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" class="rw" style="pointer-events:auto" ${b.orderIds.includes(o.id)?'checked':''} onchange="bkTogglePO('${b.id}','${esc(o.id)}',this.checked)"> ${esc(o.po)} · ${esc(o.colour)} · FF ${showDate(o.ff)||'—'}</label>`).join('')}</div>
+    <p class="small muted">Ticking or unticking a PO adds or removes its size lines. Your typed values on other lines stay. <a href="javascript:void 0" onclick="bkRebuild('${b.id}')">Rebuild all lines from the PO</a> (clears line edits).</p>`:''}</div>`:''}
+  <div class="tablewrap" style="max-height:none"><table class="bktable"><thead><tr><th>Booking no.</th><th>Booking date</th><th>Item code</th><th>Style</th><th>Description</th><th>Order no.</th><th>FF date</th><th>Colour</th><th>Line code</th><th>Pack ID</th><th>Size</th><th class="num">Garments qty</th><th class="num">${carton?'Qty per carton':'Qty per garment'}</th><th class="num">${carton?'Carton booking qty':'Booking qty'}</th><th>Description &amp; measurement</th><th>Supplier</th><th>Supplier code</th><th>Remarks</th>${ed?'<th></th>':''}</tr></thead><tbody>
+  ${b.lines.map((l,i)=>{ const o=DB.orders[l.orderId]||{}; const bq=calcBook(b,l); return `<tr>
+    <td>${esc(b.bookingNo)}</td><td>${esc(dShort(b.bookingDate))}</td>${cell(i,'itemCode',l.itemCode,120)}<td>${esc(b.style)}</td><td class="small" style="white-space:normal;min-width:140px">${esc(descWithColour(o))}</td>
+    <td>${esc(l.po)}</td><td>${esc(dFF(l.ff))}</td><td>${esc(l.colour)}</td>${cell(i,'lineCode',l.lineCode,80)}${cell(i,'packId',l.packId,64)}<td>${esc(l.size)}</td><td class="num">${fmt(l.qty)}</td>
+    ${cell(i,'per',l.per,60,'number')}<td><input type="number" value="${esc(bq??'')}" style="width:70px;text-align:right;${l.manualQty?'background:#fff6d6':''}" title="${l.manualQty?'Typed by hand — clear it to calculate again':'Calculated: '+(carton?'garments ÷ qty per carton (rounded up) + extra':'garments × qty per garment + extra %')}" ${dis} onchange="bkLine('${b.id}',${i},'bookQty',this.value)"></td>
+    ${cell(i,'descMeasure',l.descMeasure,230)}<td class="small">${esc(b.supplierName)}</td><td>${esc(b.supplierCode)}</td><td><input type="text" value="${esc(l.remarks||'')}" placeholder="${esc(b.remarks||'')}" style="width:110px" ${dis} onchange="bkLine('${b.id}',${i},'remarks',this.value)"></td>
+    ${ed?`<td style="white-space:nowrap"><button class="btn" style="padding:3px 8px" title="Copy this line's item code and description to every line below" onclick="bkDown('${b.id}',${i})">Copy ↓</button></td>`:''}</tr>`; }).join('')}
+  <tr style="font-weight:700;background:#f6f7fb"><td colspan="11">Total</td><td class="num">${fmt(totQ)}</td><td></td><td class="num">${fmt(totB)}</td><td colspan="${ed?5:4}"></td></tr>
+  </tbody></table></div>
+  ${b.lines.some(l=>!l.packId)?'<p class="small muted">Pack ID or line code empty? They come from the PO PDF. Import the PO PDF again once and they fill in by themselves, or type them here.</p>':''}`;
+}
+const BK_MEMO_FIELDS = ['title','supplierName','supplierCode','remarks','extra'];
+function bkSet(id, f, v){
+  const b=DB.bookings[id]; if(!b) return;
+  b[f] = f==='extra' ? (v===''?0:+v) : v;
+  if(f==='bookingDate' && b.status==='sent') b.lines.forEach(l=>{ const o=DB.orders[l.orderId]; const a=o?.acc?.[b.acc]; if(a && a.date!==v) a.date=v; });
+  if(BK_MEMO_FIELDS.includes(f)) bookMemo(b.acc)[f]=b[f];
+  b.updated=new Date().toISOString(); save(); render();
+}
+function bkLine(id, i, f, v){
+  const b=DB.bookings[id]; const l=b?.lines[i]; if(!l) return; const memo=bookMemo(b.acc);
+  if(f==='bookQty'){ if(v===''){ delete l.manualQty; delete l.bookQty; } else { l.manualQty=true; l.bookQty=+v; } }
+  else if(f==='per'){ l.per = v===''?'':+v; }
+  else { l[f]=v.trim(); }
+  if(f==='itemCode' && l.itemCode && memo.items[l.itemCode] && !l.descMeasure) l.descMeasure=memo.items[l.itemCode];
+  if((f==='descMeasure'||f==='itemCode') && l.itemCode && l.descMeasure) memo.items[l.itemCode]=l.descMeasure;
+  b.updated=new Date().toISOString(); save(); render();
+}
+function bkMemoFill(){ const b=DB.bookings[BK.open]; if(!b) return; const code=$('#bkDefItem').value.trim(); const d=bookMemo(b.acc).items[code]; if(d && !$('#bkDefDesc').value) $('#bkDefDesc').value=d; }
+function bkApply(id){
+  const b=DB.bookings[id]; if(!b) return; const memo=bookMemo(b.acc);
+  const item=$('#bkDefItem').value.trim(), desc=$('#bkDefDesc').value.trim(), per=$('#bkDefPer').value;
+  if(!item && !desc && per==='') return alert('Type an item code, a description or a qty first.');
+  b.defItem=item; b.defDesc=desc; b.defPer=per===''?'':+per;
+  b.lines.forEach(l=>{ if(item) l.itemCode=item; if(desc) l.descMeasure=desc; if(per!==''){ l.per=+per; delete l.manualQty; delete l.bookQty; } });
+  if(item && desc) memo.items[item]=desc;
+  save(); render(); toast('Applied to all lines');
+}
+function bkDown(id, i){
+  const b=DB.bookings[id]; const src=b?.lines[i]; if(!src) return;
+  b.lines.slice(i+1).forEach(l=>{ l.itemCode=src.itemCode; l.descMeasure=src.descMeasure; });
+  save(); render(); toast(`Copied to ${b.lines.length-i-1} lines below`);
+}
+function bkTogglePO(id, oid, on){
+  const b=DB.bookings[id]; if(!b) return;
+  b.orderIds=b.orderIds.filter(x=>x!==oid); if(on) b.orderIds.push(oid);
+  const keep=b.lines.filter(l=>b.orderIds.includes(l.orderId)); const have=new Set(keep.map(l=>l.orderId));
+  const added=buildLines({...b, orderIds:b.orderIds.filter(x=>!have.has(x))});
+  const all=[...keep, ...added]; const ffOf=l=>DB.orders[l.orderId]?.ff||'';
+  b.lines = all.sort((x,y)=>ffOf(x).localeCompare(ffOf(y)) || x.po.localeCompare(y.po) || x.colour.localeCompare(y.colour) || 0);
+  const ff=b.orderIds.map(x=>DB.orders[x]?.ff).filter(Boolean).sort()[0]||''; b.due=ff?addDays(ff,-BK_LEAD):'';
+  save(); render();
+}
+function bkRebuild(id){ const b=DB.bookings[id]; if(!b || !confirm('Rebuild all lines from the PO? Item codes, qty per carton and remarks typed on single lines will be cleared.')) return; b.lines=buildLines(b); save(); render(); }
+function bkStatus(id, st){
+  const b=DB.bookings[id]; if(!b) return;
+  if(st==='sent'){
+    if(!b.bookingNo && !confirm('No booking number yet. Mark as sent anyway?')) return;
+    b.status='sent'; b.sentDate=todayISO();
+    if(!String(b.acc).startsWith('x:')){ let n=0;
+      b.orderIds.forEach(oid=>{ const o=DB.orders[oid]; if(!o) return; o.acc=o.acc||newAcc(); const a=o.acc[b.acc]=o.acc[b.acc]||{status:'na',code:'',ref:'',date:'',inDate:''};
+        if(a.status!=='inhouse'){ a.status='booked'; n++; } if(!a.date) a.date=b.bookingDate; if(b.bookingNo && !a.ref) a.ref=b.bookingNo; });
+      toast(`Marked as sent · ${b.accName} set to Booked on ${n} PO lines`); }
+    logChange(`Booking form sent: ${b.accName} ${b.style} ${b.bookingNo||''}`);
+  } else { b.status='draft'; delete b.sentDate; }
+  save(); render();
+}
+function bkDelete(id){ const b=DB.bookings[id]; if(!b || !confirm(`Delete this ${b.accName} booking form for ${b.style}? PO accessory statuses are not changed.`)) return; delete DB.bookings[id]; BK.open=null; save(); logChange(`Booking form deleted: ${b.accName} ${b.style}`); render(); }
+
+// ---- export
+function bookingSheet(b){
+  const carton=isCartonAcc(b.acc,b.accName);
+  const head=[b.title||'BOOKING FORMAT','Booking date','ITEM_CODE','STYLE','DESCRIPTION','ORDER_NO','FF Date','COLOR','LINE_CODE_NO_','PACK ID','SIZE','Garments Quantity', carton?'Quantity per carton':'Quantity per garment', carton?'Carton booking Quantity':'Booking Quantity','DESCRIPTION & MEASUREMENT','SUPPLIER NAME','SUPPLIER CODE','REMARKS'];
+  const body=b.lines.map(l=>{ const o=DB.orders[l.orderId]||{}; const bq=calcBook(b,l);
+    return [b.bookingNo||'', dShort(b.bookingDate), l.itemCode||'', b.style, descWithColour(o), l.po, dFF(l.ff), l.colour, l.lineCode||'', l.packId||'', l.size, +l.qty||0, l.per===''?'':+l.per, bq===''?'':+bq, l.descMeasure||'', b.supplierName||'', b.supplierCode||'', l.remarks||b.remarks||'']; });
+  const tot=['TOTAL','','','','','','','','','','', b.lines.reduce((t,l)=>t+(+l.qty||0),0), '', b.lines.reduce((t,l)=>t+(+calcBook(b,l)||0),0), '','','',''];
+  return {head, body, tot};
+}
+function bkFileName(b, ext){ return `${b.accName} booking ${b.style}${b.bookingNo?' '+b.bookingNo:''}.${ext}`.replace(/[\\/:*?"<>|]+/g,'-'); }
+function bkExcel(id){
+  const b=DB.bookings[id]; if(!b) return; const {head,body,tot}=bookingSheet(b);
+  const ws=XLSX.utils.aoa_to_sheet([head,...body,tot]);
+  ws['!cols']=[34,12,16,14,30,12,11,12,14,9,13,11,11,11,34,26,12,16].map(w=>({wch:w}));
+  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Booking'); XLSX.writeFile(wb, bkFileName(b,'xlsx'));
+}
+function bkPdf(id){
+  const b=DB.bookings[id]; if(!b) return; const {head,body,tot}=bookingSheet(b);
+  const w=window.open('', '_blank'); if(!w) return alert('Your browser blocked the new window. Allow pop-ups for this site and try again.');
+  const td=v=>`<td>${esc(typeof v==='number'?v.toLocaleString('en-GB'):v)}</td>`;
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(bkFileName(b,'pdf'))}</title><style>
+  @page{size:A4 landscape;margin:8mm} body{font-family:Tahoma,Segoe UI,Arial,sans-serif;font-size:9px;color:#111;margin:0}
+  .top{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:6px} .top img{height:34px} .top b{font-size:13px}
+  table{border-collapse:collapse;width:100%} th{background:#b8860b;color:#fff;font-weight:700;padding:4px 3px;border:1px solid #8a6508;font-size:8.5px}
+  td{border:1px solid #999;padding:3px;text-align:center;vertical-align:middle} tr.tot td{font-weight:700;background:#f3ead2}
+  .foot{margin-top:18px;display:flex;justify-content:space-between;font-size:10px} .foot span{border-top:1px solid #333;padding-top:3px;min-width:160px;text-align:center}
+  </style></head><body>
+  <div class="top"><div style="display:flex;gap:10px;align-items:center"><img src="${location.origin}/img/manami-logo.png" alt=""><div><b>Manami Fashions Ltd</b><br>${esc(b.accName)} booking · Style ${esc(b.style)}${b.bookingNo?' · Booking no. '+esc(b.bookingNo):''}</div></div>
+  <div style="text-align:right">Booking date: ${esc(showDate(b.bookingDate))}<br>Supplier: ${esc(b.supplierName||'')}${b.supplierCode?' ('+esc(b.supplierCode)+')':''}</div></div>
+  <table><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${body.map(r=>`<tr>${r.map(td).join('')}</tr>`).join('')}<tr class="tot">${tot.map(td).join('')}</tr></tbody></table>
+  <div class="foot"><span>Prepared by</span><span>Merchandiser</span><span>Supplier acceptance</span></div>
+  ${'<scr'+'ipt>'}window.onload=function(){setTimeout(function(){window.print();},300);};${'</scr'+'ipt>'}</body></html>`);
+  w.document.close();
+}
+
+/* ================= View: Samples & trims (hidden from the menu; data still feeds Style tasks) ================= */
 let SF={q:'',status:'open'};
 function vSubs(){
   const T=todayISO(); const list=Object.values(DB.subs).filter(s=>{
@@ -2260,8 +2527,8 @@ function exportExcel(){
     ACC.forEach(x=>r[x.name]=({na:'N/A',pending:'Not booked',booked:'Booked',inhouse:'In-house'})[accStatus(o,x.key)]);
     Object.assign(r,{'Inspection date':o.inspection?.date||'','Inspection result':o.inspection?.result||'', Notes:o.notes||'', 'Why alert':a.reasons.join('; ')}); return r; });
   const ws=XLSX.utils.json_to_sheet(rows); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Orders');
-  const subs=Object.values(DB.subs); if(subs.length) XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(subs.map(({id,manual,...s})=>s)),'Samples & trims');
   const tests=Object.values(DB.tests); if(tests.length) XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(tests.map(({id,manual,...s})=>s)),'Tests');
+  const bks=Object.values(DB.bookings||{}); if(bks.length) XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(bks.map(b=>({'Booking no.':b.bookingNo, Accessory:b.accName, Style:b.style, POs:bookingPOs(b).join(', '), 'Booking date':b.bookingDate, 'Book by':b.due, Supplier:b.supplierName, 'Booking qty':b.lines.reduce((t,l)=>t+(+calcBook(b,l)||0),0), Status:b.status==='sent'?'Sent':'Draft'}))),'Booking forms');
   XLSX.writeFile(wb,`TNA-dashboard-${todayISO()}.xlsx`);
 }
 
