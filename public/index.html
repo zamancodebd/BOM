@@ -966,10 +966,26 @@ function fabricInfo(o){
   }
   FABCACHE.set(o.id, res); return res;
 }
+function fabricBookInfo(o){
+  const f = fabricInfo(o); if(!f) return null;
+  const dates = f.book.map(e=>e.bookDate).filter(Boolean).sort();
+  const ins = f.book.map(e=>e.inDate).filter(Boolean).sort();
+  const piNos = [...new Set(f.book.flatMap(e=>String(e.piNo||'').split(/[,;\r\n]+/)).map(x=>x.trim()).filter(Boolean))];
+  return {bookDate:dates[0]||'', lastBook:dates.at(-1)||'', piNos, pi:f.pi, eta:f.eta,
+    inDate:(f.book.length && ins.length===f.book.length) ? ins.at(-1) : '', inPart:ins.length>0 && ins.length<f.book.length,
+    pct:f.pct, cover:f.cover, hasStock:f.stock.length>0, hasBook:f.book.length>0, status:f.status};
+}
+function fabInText(b){
+  if(!b) return '';
+  if(b.inDate) return showDate(b.inDate);
+  if(b.hasStock && b.pct!=null) return (b.cover!=null && b.cover>=0.97) ? 'Store: enough' : `Store ${b.pct}%`;
+  if(b.inPart) return 'Part in-house';
+  return '';
+}
 function partOk(a,b){ a=(a||'').toUpperCase(); b=(b||'').toUpperCase(); const body=/BODY|TOP|BOTTOM|SHELL/; return a.slice(0,3)===b.slice(0,3) || (body.test(a) && body.test(b) && (a===b || a==='BODY' || b==='BODY')); }
 function fabricText(o){
   const f = fabricInfo(o); if(!f) return '';
-  const bits=[]; if(f.bookQty) bits.push(`booked ${fmt(f.bookQty)}`); if(f.pi) bits.push(`PI ${fmt(f.pi)}`); if(f.inv) bits.push(`shipped ${fmt(f.inv)}`); if(f.eta) bits.push(`ETA ${showDate(f.eta)}`); if(f.stock.length) bits.push(`store received ${fmt(f.rec)}`); if(f.cover!=null) bits.push(f.cover>=0.97 ? 'enough for this PO' : `covers ${f.pct}% of this PO's need`);
+  const bits=[]; const bd=fabricBookInfo(o)?.bookDate; if(bd) bits.push(`booking date ${showDate(bd)}`); if(f.bookQty) bits.push(`booked ${fmt(f.bookQty)}`); if(f.pi) bits.push(`PI ${fmt(f.pi)}`); if(f.inv) bits.push(`shipped ${fmt(f.inv)}`); if(f.eta) bits.push(`ETA ${showDate(f.eta)}`); if(f.stock.length) bits.push(`store received ${fmt(f.rec)}`); if(f.cover!=null) bits.push(f.cover>=0.97 ? 'enough for this PO' : `covers ${f.pct}% of this PO's need`);
   return bits.join(' · ');
 }
 
@@ -1278,7 +1294,9 @@ function sheetCols(list){
   }
   if(g.fabric){
     C.push({key:'fabric.override', label:'Fabric', type:'fabric', w:120});
-    C.push({key:'fabric.supplier', label:'Fabric supplier', type:'text', w:130}); C.push({key:'fabric.eta', label:'Fabric ETA', type:'date'});
+    C.push({key:'_fabBook', label:'Fabric booking date', type:'fab'}); C.push({key:'_fabPI', label:'Fabric PI no.', type:'fab'});
+    C.push({key:'_fabPIqty', label:'PI qty', type:'fab'}); C.push({key:'_fabETA', label:'ETA (booking sheet)', type:'fab'}); C.push({key:'_fabIn', label:'Fabric in-house', type:'fab'});
+    C.push({key:'fabric.supplier', label:'Fabric supplier', type:'text', w:130}); C.push({key:'fabric.eta', label:'Fabric ETA (my date)', type:'date'});
   }
   if(g.appr){
     C.push({key:'pp.target', label:'PP sample target', type:'date'}); C.push({key:'pp.actual', label:'PP sample actual', type:'date'});
@@ -1300,6 +1318,13 @@ function sheetCell(o, a, c, r, ci){
     case 'style': return `<td class="stick"><input type="text" ${at} value="${esc(v||'')}" style="width:${c.w}px;font-weight:600" title="Change the style for this PO line (you can choose to rename it everywhere)" onchange="sheetStyle('${id}',this)" onkeydown="sheetKey(event)"> <span class="tplink" onclick="openOrder('${id}')" title="Open PO details">↗</span></td>`;
     case 'ro': return `<td class="ro${c.sticky?' stick':''}" ${c.key==='style'?`title="Open details" onclick="openOrder('${id}')" style="cursor:pointer;color:var(--blue)"`:''}>${esc(v)}</td>`;
     case 'calc': if(c.key==='_days') return `<td class="num">${a.level==='shipped'||a.level==='cancelled'?'':daysCell(a.days)}</td>`; return `<td class="num">${fmt(shippedQty(o))||''}</td>`;
+    case 'fab': { const b=fabricBookInfo(o); const late = a.level!=='shipped' && a.level!=='cancelled' && a.days!=null && a.days<=60;
+      if(c.key==='_fabBook' && !b?.bookDate){
+        const notBooked = !b || b.status==='pending';
+        if(notBooked && late && fabricState(o)!=='na' && fabricState(o)!=='inhouse') return `<td class="ro" style="color:var(--red);font-weight:600" title="No fabric booking found for this style and colour, and FF is ${a.days} days away">Not booked</td>`;
+        return `<td class="ro muted" title="${b?'This booking sheet has no booking date (for example the fleece sheet)':'No fabric booking found for this style and colour'}">—</td>`; }
+      const t = !b ? '' : c.key==='_fabBook' ? showDate(b.bookDate) : c.key==='_fabPI' ? (b.piNos.length>2 ? `<span title="${esc(b.piNos.join(', '))}">${esc(b.piNos.slice(0,2).join(', '))} <span class="muted">+${b.piNos.length-2} more</span></span>` : esc(b.piNos.join(', '))) : c.key==='_fabPIqty' ? (b.pi?fmt(b.pi):'') : c.key==='_fabETA' ? showDate(b.eta) : fabInText(b);
+      return `<td class="ro${c.key==='_fabPIqty'?' num':''}" title="From the fabric booking sheet / store report">${t||'<span class="muted">—</span>'}</td>`; }
     case 'status': return `<td>${statusSelect(o)}</td>`;
     case 'date': return `<td><input type="date" ${at} value="${esc(v||'')}" ${on}></td>`;
     case 'num': return `<td><input type="number" ${at} step="any" value="${v==null?'':esc(v)}" style="width:${c.w}px;text-align:right" ${on}></td>`;
@@ -1513,8 +1538,8 @@ function newOrder(){
 function fabricDetail(o){
   const f = fabricInfo(o); if(!f) return '<p class="small muted">No fabric booking or store data for this style and colour yet. Import your fabric files in Import / export.</p>';
   return `<p class="small">${esc(fabricText(o))}</p>
-  ${f.book.length?`<div class="tablewrap" style="margin-bottom:8px;max-height:none"><table class="small"><thead><tr><th>Booking (your sheet)</th><th>Part</th><th>Colour</th><th class="num">Booking qty</th><th>Supplier</th><th>PI</th><th class="num">PI qty</th><th class="num">Shipped</th><th>ETA</th><th>In-house</th></tr></thead><tbody>
-  ${f.book.map(e=>`<tr><td>${esc(e.style)} <span class="muted">${esc(e.sheet)}</span></td><td>${esc(e.part)}</td><td>${esc(e.colour)}</td><td class="num">${fmt(e.booking)} ${esc(e.unit)}</td><td>${esc(e.supplier.slice(0,28))}</td><td>${esc(e.piNo)}</td><td class="num">${fmt(e.piQty)}</td><td class="num">${fmt(e.invoiceQty)}</td><td>${showDate(e.eta)}</td><td>${showDate(e.inDate)}</td></tr>`).join('')}</tbody></table></div>`:''}
+  ${f.book.length?`<div class="tablewrap" style="margin-bottom:8px;max-height:none"><table class="small"><thead><tr><th>Booking (your sheet)</th><th>Booking date</th><th>Part</th><th>Colour</th><th class="num">Booking qty</th><th>Supplier</th><th>PI</th><th class="num">PI qty</th><th class="num">Shipped</th><th>ETA</th><th>In-house</th></tr></thead><tbody>
+  ${f.book.map(e=>`<tr><td>${esc(e.style)} <span class="muted">${esc(e.sheet)}</span></td><td>${showDate(e.bookDate)||'—'}</td><td>${esc(e.part)}</td><td>${esc(e.colour)}</td><td class="num">${fmt(e.booking)} ${esc(e.unit)}</td><td>${esc(e.supplier.slice(0,28))}</td><td>${esc(e.piNo)}</td><td class="num">${fmt(e.piQty)}</td><td class="num">${fmt(e.invoiceQty)}</td><td>${showDate(e.eta)}</td><td>${showDate(e.inDate)}</td></tr>`).join('')}</tbody></table></div>`:''}
   ${f.stock.length?`<div class="tablewrap" style="margin-bottom:8px;max-height:none"><table class="small"><thead><tr><th>Store report</th><th>Used in</th><th>Colour</th><th class="num">Booking</th><th class="num">Received</th><th class="num">Issued</th><th class="num">Stock</th><th class="num">Balance</th><th>Last received</th></tr></thead><tbody>
   ${f.stock.map(s=>`<tr><td>${esc(s.style)}</td><td>${esc(s.usedIn)}</td><td>${esc(s.colour)}</td><td class="num">${fmt(s.booking)} ${esc(s.unit)}</td><td class="num">${fmt(s.received)}</td><td class="num">${fmt(s.issued)}</td><td class="num">${fmt(s.stock)}</td><td class="num"><span class="days ${s.balance<-1?'red':''}">${fmt(s.balance)}</span></td><td>${showDate(s.lastReceive)}</td></tr>`).join('')}</tbody></table></div>`:''}`;
 }
@@ -1981,7 +2006,7 @@ function exportStyleReport(st){
   const lines = Object.values(DB.orders).filter(o=>o.style===st).sort((a,b)=>(a.ff||'9').localeCompare(b.ff||'9'));
   const L={pending:'Not booked',booked:'Booked',inhouse:'In-house',na:'N/A'};
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lines.map(o=>{ const a=alertOf(o); const r={PO:o.po, Colour:o.colour, Pack:o.pack, 'FF date':o.ff, 'Days to FF':a.days, Units:o.units, Pcs:o.pcs, Shipped:shippedQty(o), Status:ORDER_STATUS.find(x=>x[0]===orderStatus(o))[1], Fabric:L[fabricState(o)], 'Fabric detail':fabricText(o), Alert:a.level, Why:a.reasons.join('; ')};
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lines.map(o=>{ const a=alertOf(o); const r={PO:o.po, Colour:o.colour, Pack:o.pack, 'FF date':o.ff, 'Days to FF':a.days, Units:o.units, Pcs:o.pcs, Shipped:shippedQty(o), Status:ORDER_STATUS.find(x=>x[0]===orderStatus(o))[1], Fabric:L[fabricState(o)], ...fabCols(o), 'Fabric detail':fabricText(o), Alert:a.level, Why:a.reasons.join('; ')};
     Object.entries(o.sizes||{}).sort((x,y)=>sizeOrder(x[0])-sizeOrder(y[0])).forEach(([k,v])=>r[k]=v); return r; })), 'PO lines');
   const keys = ACC.map(x=>x.key).filter(k=>lines.some(o=>accStatus(o,k)!=='na'));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(keys.map(k=>{ const r={Accessory:ACC.find(x=>x.key===k).name}; lines.forEach(o=>r[`${o.po} ${o.colour} ${o.pack}`]=L[accStatus(o,k)]); return r; })), 'Accessories');
@@ -2224,10 +2249,14 @@ $('#fileBackup').onchange = async e=>{
   catch(err){ alert(err.message); }
 };
 function downloadBackup(){ const b=new Blob([JSON.stringify(DB)],{type:'application/json'}); const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=`tna-backup-${todayISO()}.json`; a.click(); }
+function fabCols(o){
+  const b = fabricBookInfo(o);
+  return {'Fabric booking date':b?.bookDate||'', 'Fabric PI no.':b?b.piNos.join(', '):'', 'Fabric PI qty':b?.pi||'', 'Fabric ETA (booking sheet)':b?.eta||'', 'Fabric in-house':b?(b.inDate||fabInText(b)):'', 'Fabric supplier':o.fabric?.supplier||'', 'Fabric ETA (my date)':o.fabric?.eta||''};
+}
 function exportExcel(){
   const rows=Object.values(DB.orders).sort((a,b)=>(a.ff||'').localeCompare(b.ff||'')).map(o=>{ const a=alertOf(o), r={Alert:a.level, Buyer:o.buyer, Season:o.season, Style:o.style, Description:o.desc, PO:o.po, 'FF date':o.ff, 'Days to FF':a.days, 'Line code':o.lineCode, Colour:o.colour, Pack:o.pack};
     SIZE_COLS.forEach(c=>r[c.key]=o.sizes?.[c.key]||''); Object.keys(o.sizes||{}).filter(k=>!SIZE_COLS.some(c=>c.key===k)).forEach(k=>r[k]=o.sizes[k]);
-    r.Status = ORDER_STATUS.find(x=>x[0]===orderStatus(o))[1]; Object.assign(r,{'Total units':o.units,'Pcs per pack':o.pcsPerPack,'Total pcs':o.pcs,'FOB':o.fob,'Value':o.value,'Shipped units':shippedQty(o),'Fabric':fabricState(o)});
+    r.Status = ORDER_STATUS.find(x=>x[0]===orderStatus(o))[1]; Object.assign(r,{'Total units':o.units,'Pcs per pack':o.pcsPerPack,'Total pcs':o.pcs,'FOB':o.fob,'Value':o.value,'Shipped units':shippedQty(o),'Fabric':fabricState(o)}, fabCols(o));
     ACC.forEach(x=>r[x.name]=({na:'N/A',pending:'Not booked',booked:'Booked',inhouse:'In-house'})[accStatus(o,x.key)]);
     Object.assign(r,{'Inspection date':o.inspection?.date||'','Inspection result':o.inspection?.result||'', Notes:o.notes||'', 'Why alert':a.reasons.join('; ')}); return r; });
   const ws=XLSX.utils.json_to_sheet(rows); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Orders');
