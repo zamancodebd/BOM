@@ -38,7 +38,7 @@ nav h1{font-size:15px;color:#fff;margin:18px 16px 14px;line-height:1.25}
 .refresh{display:flex;align-items:center;gap:8px;margin:0 12px 10px;padding:8px 12px;border-radius:8px;border:1px solid #3a4b6b;background:#26344d;color:#dce4f2;cursor:pointer;font:inherit;font-size:13px}
 .refresh:hover{background:#2f4060;color:#fff}
 .refresh .ic{display:inline-block;font-size:15px;line-height:1}
-.refresh.spin .ic{animation:spin .8s linear infinite}
+.refresh.spin{opacity:.7}
 .refresh small{margin-left:auto;color:#8f9bb3;font-size:11px}
 @media(max-width:760px){ .refresh{margin:6px;white-space:nowrap} .refresh small{display:none} }
 nav h1 small{display:block;font-weight:400;color:#8f9bb3;font-size:12px}
@@ -186,7 +186,7 @@ body.ro .chatin textarea,body.ro .chatin button,body.ro .chipq{pointer-events:au
 .tkdate{font-size:12px;padding:3px 4px}
 .tknote{font-size:12px;padding:3px 6px;width:100%;margin-top:3px;border-color:#e3e6ec}
 .loginbox .pwrow{display:flex;gap:6px}.loginbox .pwrow input{flex:1;min-width:0}
-.loginbox .pweye{border:1px solid #cfd4dd;background:#fff;border-radius:6px;cursor:pointer;padding:0 10px;font-size:16px}
+.loginbox .pweye{border:1px solid #cfd4dd;background:#fff;border-radius:6px;cursor:pointer;padding:0 12px;font:inherit;font-size:13px}
 .loginbox input{font-size:16px;padding:9px 10px}
 body.ro main input:not(.rw), body.ro main select, body.ro main textarea, body.ro .drawer input, body.ro .drawer select, body.ro .drawer textarea{pointer-events:none;background:#f5f6f8;border-color:#e3e6ec}
 body.ro main .chip, body.ro main button.btn:not(.rw), body.ro .drawer button.danger, body.ro .drawer button.primary{pointer-events:none}
@@ -221,7 +221,7 @@ main{padding:20px 28px 60px}
 #topbar .ttl{font-weight:700;font-size:15px;white-space:nowrap}
 #topbar .crumb{color:var(--muted);font-size:13px;white-space:nowrap}
 #topbar .gsearch{margin-left:auto;position:relative;width:min(380px,45vw)}
-#topbar .gsearch input{width:100%;min-width:0;padding:8px 12px 8px 34px;border-radius:999px;border:1px solid var(--line);background:#fff;font-size:13.5px}
+#topbar .gsearch input{width:100%;min-width:0;padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:#fff;font-size:13.5px}
 #topbar .gsearch input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(51,85,209,.15)}
 #topbar .gsearch .ic{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted);font-size:14px;pointer-events:none}
 #gsResults{position:absolute;top:calc(100% + 6px);left:0;right:0;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(16,24,40,.14);max-height:360px;overflow:auto;display:none;z-index:30}
@@ -230,12 +230,12 @@ main{padding:20px 28px 60px}
 #gsResults .gi:hover,#gsResults .gi.act{background:var(--accent-bg)}
 #gsResults .gi .k{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;width:44px}
 #gsResults .empty{padding:12px;color:var(--muted);font-size:13px}
-.hamb{display:none;font-size:20px;background:none;border:0;cursor:pointer;color:var(--ink);padding:2px 6px}
+.hamb{display:none;font:inherit;font-size:13px;font-weight:600;background:#fff;border:1px solid var(--line);border-radius:8px;cursor:pointer;color:var(--ink);padding:6px 10px}
 
 /* ---- sidebar */
 nav{width:236px;background:var(--nav);color:var(--nav-ink);position:sticky;top:0;height:100vh;overflow-y:auto;scrollbar-width:thin}
 nav h1{display:flex;align-items:center;gap:10px;margin:18px 16px 16px;font-size:15px}
-nav h1 .logo{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#4f73ff,#2a46b0);display:flex;align-items:center;justify-content:center;font-size:17px;flex-shrink:0;color:#fff}
+nav h1 .logo{width:38px;height:34px;border-radius:9px;background:linear-gradient(135deg,#4f73ff,#2a46b0);display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:800;letter-spacing:.04em;flex-shrink:0;color:#fff}
 nav h1 small{color:#7f8aa6}
 nav .grp{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:#6b7794;margin:14px 20px 4px;font-weight:600}
 nav button.nv{all:unset;box-sizing:border-box;cursor:pointer;margin:1px 10px;padding:8px 10px;border-radius:8px;display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--nav-ink);width:calc(100% - 20px)}
@@ -322,9 +322,9 @@ tbody tr:hover td{background:#f2f6ff!important}
   <div class="navscrim" onclick="document.body.classList.remove('navopen')"></div>
   <div class="content">
     <header id="topbar">
-      <button class="hamb" onclick="document.body.classList.toggle('navopen')" title="Menu">☰</button>
+      <button class="hamb" onclick="document.body.classList.toggle('navopen')" title="Menu">Menu</button>
       <span class="ttl" id="pageTitle">Today</span><span class="crumb" id="pageCrumb"></span>
-      <div class="gsearch"><span class="ic">🔍</span><input id="gsInput" type="search" placeholder="Search PO, style, colour…  ( / )" autocomplete="off"
+      <div class="gsearch"><input id="gsInput" type="search" placeholder="Search PO, style, colour…  ( / )" autocomplete="off"
         oninput="gsSearch(this.value)" onkeydown="gsKey(event)" onfocus="gsSearch(this.value)" onblur="setTimeout(()=>$('#gsResults').classList.remove('on'),150)"><div id="gsResults"></div></div>
     </header>
     <main id="main"></main>
@@ -471,7 +471,7 @@ function updateSaveBtn(){
   const n = SYNC.state==='saved' ? pendingChanges() : 1;
   b.classList.toggle('dirty', SYNC.state!=='saved' || n>0);
   b.classList.toggle('err', SYNC.state==='error');
-  b.textContent = SYNC.state==='saving' ? '⏳ Saving…' : SYNC.state==='error' ? '⚠ Save again' : (n>0 ? '💾 Save' : '✓ Saved');
+  b.textContent = SYNC.state==='saving' ? 'Saving…' : SYNC.state==='error' ? 'Save again' : (n>0 ? 'Save' : 'Saved');
   b.disabled = SYNC.state==='saving';
 }
 async function saveNow(){
@@ -513,11 +513,11 @@ function showLogin(needsSetup, msg='', resetMode=false){
     ${resetMode?'<label>Reset code (OWNER_RESET_CODE in Vercel)<input name="resetCode" required autocomplete="off"></label>':''}
     ${needsSetup?'<label>Your name<input name="name" required autocomplete="name" placeholder="e.g. Lelin"></label><label>Email (for login links — optional)<input name="email" type="email" autocomplete="email" placeholder="you@example.com"></label>':''}
     <label>Username${needsSetup?' (short, no spaces — you log in with this)':''}<input name="username" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${needsSetup?'e.g. lelin':'username or your name'}"></label>
-    <label>Password${needsSetup?' (at least 8 characters)':''}<span class="pwrow"><input name="password" id="pwField" type="password" required autocomplete="${needsSetup?'new-password':'current-password'}"><button type="button" class="pweye" title="Show / hide password" onclick="const p=document.getElementById('pwField');p.type=p.type==='password'?'text':'password';this.textContent=p.type==='password'?'👁':'🙈'">👁</button></span></label>
+    <label>Password${needsSetup?' (at least 8 characters)':''}<span class="pwrow"><input name="password" id="pwField" type="password" required autocomplete="${needsSetup?'new-password':'current-password'}"><button type="button" class="pweye" title="Show / hide password" onclick="const p=document.getElementById('pwField');p.type=p.type==='password'?'text':'password';this.textContent=p.type==='password'?'Show':'Hide'">Show</button></span></label>
     <button class="btn primary" type="submit">${needsSetup?'Create account':'Log in'}</button>
     <p class="small muted" id="loginErr"></p>
     ${resetMode?'<p class="small"><a href="javascript:showLogin(false)">I already have a login → Log in</a></p>':''}
-    ${!needsSetup?'<div class="orline"><span>or</span></div><button type="button" class="btn" onclick="showMagic()">✉ Email me a login link</button><p class="small muted">You stay logged in on this device for 30 days.<br>Forgot your password? Use the email link, or ask an Owner (Settings → Users).</p>':''}</form>`;
+    ${!needsSetup?'<div class="orline"><span>or</span></div><button type="button" class="btn" onclick="showMagic()">Email me a login link</button><p class="small muted">You stay logged in on this device for 30 days.<br>Forgot your password? Use the email link, or ask an Owner (Settings → Users).</p>':''}</form>`;
   box.style.display='flex';
   const first = box.querySelector('input'); if(first) setTimeout(()=>first.focus(), 50);
 }
@@ -1070,11 +1070,11 @@ const VIEWS = [
   ['tests','Tests'],['ship','Inspection & shipment'],['import','Import / export'],['settings','Settings']
 ];
 const NAV_GROUPS = [
-  ['Daily',               [['today','🏠'],['ai','✨']]],
-  ['Orders & styles',     [['orders','📋'],['styles','🧱'],['report','📊'],['tasks','✅'],['techpacks','📄']]],
-  ['Materials',           [['styleacc','🧩'],['acc','🏷️'],['fabric','🧵']]],
-  ['Quality & shipment',  [['subs','🧪'],['tests','🔬'],['ship','🚢']]],
-  ['Data',                [['import','📥'],['settings','⚙️']]],
+  ['Daily',               [['today'],['ai']]],
+  ['Orders & styles',     [['orders'],['styles'],['report'],['tasks'],['techpacks']]],
+  ['Materials',           [['styleacc'],['acc'],['fabric']]],
+  ['Quality & shipment',  [['subs'],['tests'],['ship']]],
+  ['Data',                [['import'],['settings']]],
 ];
 const VIEW_NAME = Object.fromEntries(VIEWS); const VIEW_GROUP = {}; NAV_GROUPS.forEach(([g,items])=>items.forEach(([k])=>VIEW_GROUP[k]=g));
 let VIEW = location.hash.slice(1) || 'today';
@@ -1111,15 +1111,15 @@ document.addEventListener('keydown', e=>{ if(e.key==='/' && !/INPUT|TEXTAREA|SEL
 function renderNav(){
   const red = openOrders().filter(o=>alertOf(o).level==='red').length;
   const pt=document.getElementById('pageTitle'); if(pt){ pt.textContent = VIEW_NAME[VIEW]||'Today'; document.getElementById('pageCrumb').textContent = VIEW_GROUP[VIEW] ? '· '+VIEW_GROUP[VIEW] : ''; document.title = (VIEW_NAME[VIEW]||'Today')+' · TNA Dashboard'; }
-  $('#nav').innerHTML = `<h1><span class="logo">📦</span><span>TNA Dashboard<small>Merchandising follow-up</small></span></h1>` +
-    `<div class="navbtns"><button class="savebtn" id="saveBtn" onclick="saveNow()" title="Save your changes now (Ctrl+S)">💾 Save</button>` +
-    `<button class="refresh" onclick="manualRefresh()" title="Save your changes and load the latest data"><span class="ic">⟳</span> Refresh<small>${LAST_LOAD?'updated '+LAST_LOAD.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):''}</small></button>` + `</div>` +
+  $('#nav').innerHTML = `<h1><span class="logo">TNA</span><span>TNA Dashboard<small>Merchandising follow-up</small></span></h1>` +
+    `<div class="navbtns"><button class="savebtn" id="saveBtn" onclick="saveNow()" title="Save your changes now (Ctrl+S)">Save</button>` +
+    `<button class="refresh" onclick="manualRefresh()" title="Save your changes and load the latest data">Refresh<small>${LAST_LOAD?'updated '+LAST_LOAD.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):''}</small></button>` + `</div>` +
     (LAST_LOAD?`<div class="upd">Data updated ${LAST_LOAD.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}</div>`:'') +
     NAV_GROUPS.map(([g,items])=>{ const vis=items.filter(([k])=>canEdit() || k!=='import'); if(!vis.length) return '';
-      return `<div class="grp">${g}</div>` + vis.map(([k,ic])=>`<button class="nv ${VIEW===k?'on':''}" onclick="go('${k}');document.body.classList.remove('navopen')"><span class="i">${ic}</span><span>${VIEW_NAME[k]}</span>${k==='today'&&red?`<span class="badge">${red}</span>`:''}</button>`).join(''); }).join('') +
+      return `<div class="grp">${g}</div>` + vis.map(([k])=>`<button class="nv ${VIEW===k?'on':''}" onclick="go('${k}');document.body.classList.remove('navopen')"><span>${VIEW_NAME[k]}</span>${k==='today'&&red?`<span class="badge">${red}</span>`:''}</button>`).join(''); }).join('') +
     (MODE==='online'
       ? `<div class="foot"><div class="av">${esc((ME?.name||'?').trim().split(/\s+/).map(w=>w[0]).join('').slice(0,2).toUpperCase())}</div><div><b>${esc(ME?.name||'')}</b> · ${esc(ME?.role||'')}<br><span id="syncState"></span><br>${Object.keys(DB.orders).length} PO lines · <a href="javascript:logout()">Log out</a></div></div>`
-      : `<div class="foot"><div class="av">💾</div><div>${Object.keys(DB.orders).length} PO lines saved<br>Data is kept in this browser</div></div>`);
+      : `<div class="foot"><div class="av">TNA</div><div>${Object.keys(DB.orders).length} PO lines saved<br>Data is kept in this browser</div></div>`);
   if(MODE==='online') setSync(SYNC.state, SYNC.error); updateSaveBtn();
 }
 function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, report:vReport, tasks:vTasks, styleacc:vStyleAcc, techpacks:vTechpacks, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
@@ -1145,7 +1145,7 @@ function vToday(){
   const row = ({o,a}) => `<tr class="click" onclick="openOrder('${esc(o.id)}')"><td><span class="dot ${a.level}"></span></td><td>${esc(o.style)}</td><td>${esc(o.po)}</td><td>${esc(o.colour)} <span class="muted small">${esc(o.pack)}</span></td><td>${showDate(o.ff)}</td><td class="num">${daysCell(a.days)}</td><td class="small" style="white-space:normal">${esc(a.reasons.join(' · '))}</td></tr>`;
   const tbl = (list, empty) => list.length ? `<div class="tablewrap" style="max-height:420px"><table><thead><tr><th></th><th>Style</th><th>PO</th><th>Colour / pack</th><th>FF date</th><th class="num">Days</th><th>Why</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>` : `<p class="muted">${empty}</p>`;
   const hr = new Date().getHours(), hi = hr<12?'Good morning':hr<17?'Good afternoon':'Good evening';
-  return `<div class="hello"><div><h2>${hi}${ME?.name?', '+esc(ME.name.split(' ')[0]):''} 👋</h2><div class="date">${new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · ${open.length} open PO lines</div></div>
+  return `<div class="hello"><div><h2>${hi}${ME?.name?', '+esc(ME.name.split(' ')[0]):''}</h2><div class="date">${new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · ${open.length} open PO lines</div></div>
     <div class="legend"><span><span class="dot red"></span>Red: FF within ${S.red} days with something not booked or fabric not in-house</span><span><span class="dot amber"></span>Warning: within ${S.amber} days</span></div></div>
   <div class="kpis">
     <div class="kpi red" onclick="F.alert='red';go('orders')"><div class="v">${red.length}</div><div class="l">Red alerts</div></div>
@@ -1445,7 +1445,7 @@ function selBar(list){
   if(!canEdit() || !SELORD.size) return '';
   const sel = [...SELORD].filter(id=>DB.orders[id]); const pos = [...new Set(sel.map(id=>DB.orders[id].po))];
   return `<div class="selbar rohide"><b>${sel.length} PO line${sel.length>1?'s':''} selected</b> <span class="muted">(${pos.length} PO${pos.length>1?'s':''})</span>
-    <button class="btn danger" onclick="deleteSelected()">🗑 Delete selected</button>
+    <button class="btn danger" onclick="deleteSelected()">Delete selected</button>
     <button class="btn" onclick="selectWholePOs()" title="Also select the other colour/pack lines of these POs">Select whole POs</button>
     <button class="btn" onclick="SELORD.clear();refreshList()">Clear selection</button></div>`;
 }
@@ -1753,7 +1753,7 @@ let TPF = {q:'', style:''}, TPQ = null;   // TPQ = files waiting to be uploaded
 const BLOB_CLIENT = 'https://esm.sh/@vercel/blob@2.9.0/client';
 function tpList(){ return Object.values(DB.techpacks||{}).filter(t=>!t.deleted); }
 function tpLatest(style){ return tpList().filter(t=>t.style===style).sort((a,b)=>(b.uploadedAt||'').localeCompare(a.uploadedAt||''))[0] || null; }
-function tpLink(style){ const t=tpLatest(style); return t?`<span class="tplink" onclick="event.stopPropagation();viewTP('${esc(t.id)}')" title="Open the tech pack">📄 Tech pack</span>`:''; }
+function tpLink(style){ const t=tpLatest(style); return t?`<span class="tplink" onclick="event.stopPropagation();viewTP('${esc(t.id)}')" title="Open the tech pack">Tech pack</span>`:''; }
 function fmtMB(n){ return n ? (n/1048576).toFixed(n>10485760?0:1)+' MB' : ''; }
 function vTechpacks(){
   const all = tpList();
@@ -1792,7 +1792,7 @@ function viewTP(id){
   const t = DB.techpacks?.[id]; if(!t) return;
   const v = $('#tpView');
   v.innerHTML = `<div class="bar2"><b>${esc(t.style)}</b><span>${esc(t.title||t.fileName)}</span><span style="opacity:.7">${t.pages?t.pages+' pages · ':''}${fmtMB(t.size)}</span>
-    <span style="margin-left:auto;display:flex;gap:8px"><a class="btn" href="${esc(t.url)}" target="_blank" rel="noopener">Open in new tab</a><a class="btn" href="${esc(t.url)}?download=1" download="${esc(t.fileName)}">Download</a><button class="btn primary" onclick="closeTP()">Close ✕</button></span></div>
+    <span style="margin-left:auto;display:flex;gap:8px"><a class="btn" href="${esc(t.url)}" target="_blank" rel="noopener">Open in new tab</a><a class="btn" href="${esc(t.url)}?download=1" download="${esc(t.fileName)}">Download</a><button class="btn primary" onclick="closeTP()">Close</button></span></div>
     <iframe src="${esc(t.url)}#view=FitH" title="Tech pack PDF"></iframe>`;
   v.classList.add('open');
 }
@@ -1922,7 +1922,7 @@ function vReport(){
     ${canEdit()?`<button class="btn rohide" onclick="const n=prompt('New style number for ${esc(st)} (renames it everywhere)', '${esc(st)}'); if(n&&n.trim().toUpperCase()!=='${esc(st)}'){ renameStyle('${esc(st)}', n); RP.style=n.trim().toUpperCase(); save(); render(); toast('Style renamed everywhere'); }">Rename style</button>`:''}</div></div>
   <div class="card"><div class="hdr"><div><h2 style="margin:0">${esc(st)} <span class="muted" style="font-weight:400;font-size:15px">${esc((lines[0]?.desc||'').replace(/\s+(BLACK|NAVY|RED|GREEN|BLUE|ROYAL BLUE|ROYAL|BURG|BURGUNDY|WHITE|GREY|PINK|KHAKI|MULTI)\b.*$/i,''))}</span></h2>
       <p class="small muted" style="margin:4px 0 0">${esc(lines[0]?.buyer||'')} · season ${esc(lines[0]?.season||'—')} · report ${showDate(todayISO())}</p></div>
-      <div>${tp?`<span class="tplink" onclick="viewTP('${esc(tp.id)}')">📄 Tech pack: ${esc(tp.title||tp.fileName)}</span>`:'<span class="small muted">No tech pack uploaded</span>'}</div></div>
+      <div>${tp?`<span class="tplink" onclick="viewTP('${esc(tp.id)}')">Tech pack: ${esc(tp.title||tp.fileName)}</span>`:'<span class="small muted">No tech pack uploaded</span>'}</div></div>
     <div class="kpis" style="margin:12px 0 0">
       <div class="kpi"><div class="v">${lines.length}</div><div class="l">PO lines (${new Set(lines.map(o=>o.po)).size} POs)</div></div>
       <div class="kpi"><div class="v">${fmt(units)}</div><div class="l">Units · ${fmt(pcs)} pcs</div></div>
@@ -1976,7 +1976,7 @@ function vStyles(){
     const L=by[st].sort((a,b)=>(a.ff||'9').localeCompare(b.ff||'9')); const keys=[...new Set(L.flatMap(o=>Object.keys(o.sizes||{})))].sort((a,b)=>sizeOrder(a)-sizeOrder(b));
     const units=L.reduce((s,o)=>s+(o.units||0),0), pcs=L.reduce((s,o)=>s+(o.pcs||0),0), shipU=L.reduce((s,o)=>s+shippedQty(o),0);
     const pos=new Set(L.map(o=>o.po)), shippedPOs=new Set(L.filter(isShipped).map(o=>o.po));
-    return `<div class="card"><h3>${esc(st)} ${tpLink(st)} <a class="tplink" href="#report" onclick="RP.style='${esc(st)}';go('report');return false">📊 Report</a> <span class="muted" style="font-weight:400">${esc(L[0].desc.replace(/\s+(BLACK|NAVY|RED|GREEN|BLUE|ROYAL|BURG|WHITE|GREY|BURGUNDY)\b.*$/i,''))}</span></h3>
+    return `<div class="card"><h3>${esc(st)} ${tpLink(st)} <a class="tplink" href="#report" onclick="RP.style='${esc(st)}';go('report');return false">Report</a> <span class="muted" style="font-weight:400">${esc(L[0].desc.replace(/\s+(BLACK|NAVY|RED|GREEN|BLUE|ROYAL|BURG|WHITE|GREY|BURGUNDY)\b.*$/i,''))}</span></h3>
     <p class="small">${shippedPOs.size} of ${pos.size} POs shipped · ${fmt(shipU)} of ${fmt(units)} units · ${fmt(pcs)} pcs <span class="bar" style="display:inline-block;width:120px;vertical-align:middle"><i style="width:${units?Math.min(100,shipU/units*100):0}%"></i></span></p>
     <div class="tablewrap" style="max-height:none"><table class="small"><thead><tr><th></th><th>PO</th><th>Colour</th><th>Pack</th><th>FF</th>${keys.map(k=>`<th class="num">${esc(k)}</th>`).join('')}<th class="num">Units</th><th class="num">Cartons</th></tr></thead><tbody>
     ${L.map(o=>`<tr class="click" onclick="openOrder('${esc(o.id)}')"><td><span class="dot ${alertOf(o).level}"></span></td><td>${esc(o.po)}</td><td>${esc(o.colour)}</td><td>${esc(o.pack)}</td><td>${showDate(o.ff)}</td>${keys.map(k=>`<td class="num">${fmt(o.sizes?.[k])}</td>`).join('')}<td class="num"><b>${fmt(o.units)}</b></td><td class="num">${fmt(o.cartons)}</td></tr>`).join('')}
@@ -2243,7 +2243,7 @@ function vAI(){
   const scopeSel = `<select class="rw" style="pointer-events:auto;background:#fff" onchange="AI.scope=this.value;render()">
       ${[['open','All open POs'],['60','FF in the next 60 days'],['all','All POs, including shipped'],...styles.map(s=>['style:'+s,'Style '+s])].map(([v,l])=>`<option value="${esc(v)}" ${AI.scope===v?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
   return `<h2>AI assistant</h2><p class="sub">Chat with the AI (Google Gemini) about your orders, or let it check your data for mistakes. It only suggests — nothing changes until you press Apply.</p>
-  <div class="row" style="margin-bottom:12px"><div class="tabs" style="margin:0"><button class="${AI.tab==='chat'?'on':''}" onclick="AI.tab='chat';render()">💬 Chat</button><button class="${AI.tab==='check'?'on':''}" onclick="AI.tab='check';render()">🔎 Check my data</button></div>
+  <div class="row" style="margin-bottom:12px"><div class="tabs" style="margin:0"><button class="${AI.tab==='chat'?'on':''}" onclick="AI.tab='chat';render()">Chat</button><button class="${AI.tab==='check'?'on':''}" onclick="AI.tab='check';render()">Check my data</button></div>
     <span class="small muted">Looks at:</span> ${scopeSel} <span class="small muted">${n} PO lines</span></div>
   ${AI.error?`<div class="card" style="border-color:var(--red)">${esc(AI.error)}</div>`:''}
   ${AI.tab==='chat' ? aiChatHTML() : aiCheckHTML()}`;

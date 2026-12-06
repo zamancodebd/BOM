@@ -114,7 +114,7 @@ module.exports = L.handler(async (req, res) => {
     if (!u || u.disabled || !L.checkPassword(b.password, u.pass)) {
       await pause();
       if (u && u.disabled) throw L.httpError(401, 'This login is switched off. Ask an Owner to enable it under Settings → Users.');
-      throw L.httpError(401, u ? 'Wrong password. Passwords are case-sensitive — check Caps Lock, or press 👁 to see what you typed.'
+      throw L.httpError(401, u ? 'Wrong password. Passwords are case-sensitive — check Caps Lock, or press Show to see what you typed.'
                                : 'No login with that username. Use the username you chose when the account was made (for example "lelin").');
     }
     await users.updateOne({ _id: u._id }, { $set: { lastLogin: new Date() } });
