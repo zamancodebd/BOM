@@ -198,11 +198,137 @@ body.ro .rohide{display:none!important}
   nav button{white-space:nowrap} main{padding:14px} input[type=search]{min-width:0;width:100%}
 }
 </style>
+
+<style id="ui2">
+:root{
+  --bg:#f3f5fa; --panel:#fff; --ink:#172033; --muted:#64708a; --line:#e4e8f0;
+  --accent:#3355d1; --accent-2:#2a46b0; --accent-bg:#eef2fd;
+  --red:#d9423b; --red-bg:#fdeeed; --amber:#b97a00; --amber-bg:#fff4d6;
+  --green:#22915a; --green-bg:#e4f6ec; --blue:#2f63c6; --blue-bg:#e9f0fc; --grey-bg:#eef1f6;
+  --nav:#121a2e; --nav-2:#1b2640; --nav-ink:#b9c3d8;
+  --radius:12px; --shadow:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.06);
+}
+body{font:14px/1.5 "Segoe UI Variable","Segoe UI",Inter,system-ui,-apple-system,sans-serif;background:var(--bg);-webkit-font-smoothing:antialiased}
+a{color:var(--accent)}
+h2{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.sub{color:var(--muted)}
+
+/* ---- layout */
+.app{min-height:100vh}
+.content{flex:1;min-width:0;display:flex;flex-direction:column}
+main{padding:20px 28px 60px}
+#topbar{position:sticky;top:0;z-index:15;display:flex;align-items:center;gap:12px;padding:10px 28px;background:rgba(243,245,250,.88);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+#topbar .ttl{font-weight:700;font-size:15px;white-space:nowrap}
+#topbar .crumb{color:var(--muted);font-size:13px;white-space:nowrap}
+#topbar .gsearch{margin-left:auto;position:relative;width:min(380px,45vw)}
+#topbar .gsearch input{width:100%;min-width:0;padding:8px 12px 8px 34px;border-radius:999px;border:1px solid var(--line);background:#fff;font-size:13.5px}
+#topbar .gsearch input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(51,85,209,.15)}
+#topbar .gsearch .ic{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted);font-size:14px;pointer-events:none}
+#gsResults{position:absolute;top:calc(100% + 6px);left:0;right:0;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(16,24,40,.14);max-height:360px;overflow:auto;display:none;z-index:30}
+#gsResults.on{display:block}
+#gsResults .gi{display:flex;gap:10px;align-items:center;padding:8px 12px;cursor:pointer;font-size:13px}
+#gsResults .gi:hover,#gsResults .gi.act{background:var(--accent-bg)}
+#gsResults .gi .k{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;width:44px}
+#gsResults .empty{padding:12px;color:var(--muted);font-size:13px}
+.hamb{display:none;font-size:20px;background:none;border:0;cursor:pointer;color:var(--ink);padding:2px 6px}
+
+/* ---- sidebar */
+nav{width:236px;background:var(--nav);color:var(--nav-ink);position:sticky;top:0;height:100vh;overflow-y:auto;scrollbar-width:thin}
+nav h1{display:flex;align-items:center;gap:10px;margin:18px 16px 16px;font-size:15px}
+nav h1 .logo{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#4f73ff,#2a46b0);display:flex;align-items:center;justify-content:center;font-size:17px;flex-shrink:0;color:#fff}
+nav h1 small{color:#7f8aa6}
+nav .grp{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:#6b7794;margin:14px 20px 4px;font-weight:600}
+nav button.nv{all:unset;box-sizing:border-box;cursor:pointer;margin:1px 10px;padding:8px 10px;border-radius:8px;display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--nav-ink);width:calc(100% - 20px)}
+nav button.nv .i{width:20px;text-align:center;font-size:15px;opacity:.9}
+nav button.nv:hover{background:var(--nav-2);color:#fff}
+nav button.nv.on{background:#2b3a63;color:#fff;box-shadow:none;font-weight:600}
+nav button.nv .badge{margin-left:auto;background:var(--red);color:#fff;border-radius:999px;padding:0 7px;font-size:11.5px;font-weight:700}
+nav .navbtns{margin:0 12px 6px}
+nav .foot{margin-top:auto;padding:14px 16px;border-top:1px solid #1f2a45;display:flex;gap:10px;align-items:center;font-size:12px;color:#8a95b0}
+nav .foot .av{width:34px;height:34px;border-radius:50%;background:#2b3a63;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0}
+nav .foot b{color:#fff;font-size:13px}
+nav .foot a{color:#9fbaff;text-decoration:none}
+.savebtn,.refresh{border-color:#2b3858;background:var(--nav-2)}
+.navscrim{display:none}
+nav .navbtns .refresh small{display:none}
+nav .upd{margin:-2px 16px 4px;font-size:11px;color:#6b7794}
+
+/* ---- cards, KPIs */
+.card{border-radius:var(--radius);border-color:var(--line);box-shadow:var(--shadow);padding:16px 18px}
+.card h3{font-size:15px;font-weight:650}
+.kpis{gap:14px}
+.kpi{border-radius:var(--radius);box-shadow:var(--shadow);border:1px solid var(--line);padding:14px 16px;position:relative;overflow:hidden;transition:transform .12s,box-shadow .12s}
+.kpi:hover{transform:translateY(-1px);box-shadow:0 6px 18px rgba(16,24,40,.08)}
+.kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:#c9d3ea}
+.kpi.red::before{background:var(--red)} .kpi.amber::before{background:#f0b400} .kpi.green::before{background:var(--green)}
+.kpi .v{font-size:26px;font-weight:700;letter-spacing:-.02em}
+.kpi .l{font-size:12.5px}
+.hello{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.hello h2{margin:0;font-size:24px}
+.hello .date{color:var(--muted);font-size:13px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+
+/* ---- buttons & inputs */
+.btn,button.btn,a.btn{border-radius:8px;border:1px solid #d5dbe7;background:#fff;color:var(--ink);font-weight:500;padding:7px 14px;text-decoration:none;display:inline-flex;align-items:center;gap:6px;transition:background .12s,border-color .12s,box-shadow .12s}
+.btn:hover{background:#f6f8fc;border-color:#c3cbdc}
+button.primary,.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover,.btn.primary:hover{background:var(--accent-2);border-color:var(--accent-2)}
+.btn.danger,button.danger{color:var(--red);border-color:#f1c9c6}
+.btn.danger:hover{background:var(--red-bg)}
+.btn:focus-visible,input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(51,85,209,.15)}
+input,select,textarea{border-radius:8px;border-color:#d5dbe7}
+.tabs button{border-radius:999px;border-color:#d5dbe7;padding:6px 14px}
+.tabs button.on{background:var(--accent);border-color:var(--accent)}
+.drop{border-radius:var(--radius);border-color:#c8d2e6;background:#fbfcff}
+.drop:hover{border-color:var(--accent);background:var(--accent-bg)}
+
+/* ---- tables */
+.tablewrap{border-radius:var(--radius);border-color:var(--line);box-shadow:var(--shadow);background:#fff}
+th{font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:#6b7690;background:#f7f9fc;border-bottom:1px solid var(--line)}
+td{border-bottom:1px solid #eef1f6}
+.tablewrap tbody tr:nth-child(even) td{background:#fbfcfe}
+tbody tr:hover td{background:#f2f6ff!important}
+.chip{border-radius:999px;padding:2px 9px;font-weight:600;letter-spacing:.01em}
+.dot{width:9px;height:9px;box-shadow:0 0 0 3px rgba(0,0,0,.04)}
+.toast,#undoBar{border-radius:10px;box-shadow:0 10px 30px rgba(16,24,40,.25)}
+.drawer{border-radius:14px 0 0 14px}
+
+/* ---- phone & tablet */
+@media(max-width:900px){
+  .hamb{display:block}
+  .app{flex-direction:row}
+  nav{position:fixed;left:0;top:0;bottom:0;height:100vh;height:100dvh;z-index:50;transform:translateX(-105%);transition:transform .2s ease;flex-direction:column;overflow-y:auto;width:260px}
+  nav h1,nav .foot{display:flex}
+  nav button{white-space:normal}
+  body.navopen nav{transform:none;box-shadow:0 0 40px rgba(0,0,0,.35)}
+  body.navopen .navscrim{display:block;position:fixed;inset:0;background:rgba(10,15,30,.4);z-index:45}
+  main{padding:14px 14px 60px}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .kpi{padding:12px}
+  .kpi .v{font-size:22px}
+  .hello h2{font-size:20px}
+  #topbar{padding:8px 12px}
+  #topbar .crumb{display:none}
+  #topbar .gsearch{width:auto;flex:1}
+  .refresh small{display:inline}
+}
+@media print{ #topbar,.navscrim{display:none!important} }
+</style>
 </head>
 <body>
 <div class="app">
   <nav id="nav"></nav>
-  <main id="main"></main>
+  <div class="navscrim" onclick="document.body.classList.remove('navopen')"></div>
+  <div class="content">
+    <header id="topbar">
+      <button class="hamb" onclick="document.body.classList.toggle('navopen')" title="Menu">☰</button>
+      <span class="ttl" id="pageTitle">Today</span><span class="crumb" id="pageCrumb"></span>
+      <div class="gsearch"><span class="ic">🔍</span><input id="gsInput" type="search" placeholder="Search PO, style, colour…  ( / )" autocomplete="off"
+        oninput="gsSearch(this.value)" onkeydown="gsKey(event)" onfocus="gsSearch(this.value)" onblur="setTimeout(()=>$('#gsResults').classList.remove('on'),150)"><div id="gsResults"></div></div>
+    </header>
+    <main id="main"></main>
+  </div>
 </div>
 <div class="drawer-bg" id="drawerBg" onclick="closeDrawer()"></div>
 <div class="drawer" id="drawer"></div>
@@ -943,18 +1069,57 @@ const VIEWS = [
   ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['report','Style report'],['tasks','Style tasks'],['styleacc','Style accessories'],['techpacks','Tech packs'],['acc','Accessories'],['fabric','Fabric'],['subs','Samples & trims'],
   ['tests','Tests'],['ship','Inspection & shipment'],['import','Import / export'],['settings','Settings']
 ];
+const NAV_GROUPS = [
+  ['Daily',               [['today','🏠'],['ai','✨']]],
+  ['Orders & styles',     [['orders','📋'],['styles','🧱'],['report','📊'],['tasks','✅'],['techpacks','📄']]],
+  ['Materials',           [['styleacc','🧩'],['acc','🏷️'],['fabric','🧵']]],
+  ['Quality & shipment',  [['subs','🧪'],['tests','🔬'],['ship','🚢']]],
+  ['Data',                [['import','📥'],['settings','⚙️']]],
+];
+const VIEW_NAME = Object.fromEntries(VIEWS); const VIEW_GROUP = {}; NAV_GROUPS.forEach(([g,items])=>items.forEach(([k])=>VIEW_GROUP[k]=g));
 let VIEW = location.hash.slice(1) || 'today';
 let F = {q:'', alert:'', style:'', month:''};
 function go(v){ VIEW=v; location.hash=v; render(); window.scrollTo(0,0); }
+/* ---- quick search in the top bar */
+let GS = {list:[], act:0};
+function gsSearch(q){
+  const box=document.getElementById('gsResults'); q=String(q||'').trim().toLowerCase(); if(!box) return;
+  if(!q || !DB){ box.classList.remove('on'); return; }
+  const out=[], seenStyle=new Set(), seenPO=new Set();
+  Object.values(DB.orders).forEach(o=>{
+    if(o.style && o.style.toLowerCase().includes(q) && !seenStyle.has(o.style)){ seenStyle.add(o.style); out.push({k:'Style', t:o.style, d:(o.desc||'').slice(0,40), go:()=>{ RP.style=o.style; go('report'); }}); }
+    const hay=[o.po,o.colour,o.lineCode,o.desc].join(' ').toLowerCase();
+    if(hay.includes(q) && !seenPO.has(o.id)){ seenPO.add(o.id); out.push({k:'PO', t:`${o.po} · ${o.colour} ${o.pack}`, d:`${o.style} · FF ${showDate(o.ff)||'—'}`, go:()=>openOrder(o.id)}); }
+  });
+  out.sort((a,b)=>(a.k==='Style'?0:1)-(b.k==='Style'?0:1));
+  GS.list = out.slice(0,12); GS.act = 0;
+  box.innerHTML = GS.list.length ? GS.list.map((r,i)=>`<div class="gi ${i===0?'act':''}" onmousedown="gsPick(${i})"><span class="k">${r.k}</span><span><b>${esc(r.t)}</b><br><span class="muted">${esc(r.d)}</span></span></div>`).join('')
+    + `<div class="gi" onmousedown="gsAll()"><span class="k">All</span><span>Show all matches in Orders</span></div>`
+    : `<div class="empty">Nothing found for “${esc(q)}”</div>`;
+  box.classList.add('on');
+}
+function gsPick(i){ const r=GS.list[i]; if(!r) return; document.getElementById('gsResults').classList.remove('on'); document.getElementById('gsInput').blur(); r.go(); }
+function gsAll(){ const q=document.getElementById('gsInput').value; F={q, alert:'', style:'', month:''}; document.getElementById('gsResults').classList.remove('on'); go('orders'); }
+function gsKey(e){
+  const items=[...document.querySelectorAll('#gsResults .gi')];
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){ e.preventDefault(); if(!items.length) return; GS.act=(GS.act+(e.key==='ArrowDown'?1:-1)+items.length)%items.length; items.forEach((x,i)=>x.classList.toggle('act',i===GS.act)); }
+  else if(e.key==='Enter'){ e.preventDefault(); if(GS.act<GS.list.length) gsPick(GS.act); else gsAll(); }
+  else if(e.key==='Escape'){ e.target.value=''; document.getElementById('gsResults').classList.remove('on'); e.target.blur(); }
+}
+document.addEventListener('keydown', e=>{ if(e.key==='/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||'')){ e.preventDefault(); document.getElementById('gsInput')?.focus(); } });
+
 function renderNav(){
   const red = openOrders().filter(o=>alertOf(o).level==='red').length;
-  $('#nav').innerHTML = `<h1>TNA Dashboard<small>Merchandising follow-up</small></h1>` +
+  const pt=document.getElementById('pageTitle'); if(pt){ pt.textContent = VIEW_NAME[VIEW]||'Today'; document.getElementById('pageCrumb').textContent = VIEW_GROUP[VIEW] ? '· '+VIEW_GROUP[VIEW] : ''; document.title = (VIEW_NAME[VIEW]||'Today')+' · TNA Dashboard'; }
+  $('#nav').innerHTML = `<h1><span class="logo">📦</span><span>TNA Dashboard<small>Merchandising follow-up</small></span></h1>` +
     `<div class="navbtns"><button class="savebtn" id="saveBtn" onclick="saveNow()" title="Save your changes now (Ctrl+S)">💾 Save</button>` +
     `<button class="refresh" onclick="manualRefresh()" title="Save your changes and load the latest data"><span class="ic">⟳</span> Refresh<small>${LAST_LOAD?'updated '+LAST_LOAD.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):''}</small></button>` + `</div>` +
-    VIEWS.filter(([k])=>canEdit() || k!=='import').map(([k,l])=>`<button class="${VIEW===k?'on':''}" onclick="go('${k}')">${l}${k==='today'&&red?`<span class="badge">${red}</span>`:''}</button>`).join('') +
+    (LAST_LOAD?`<div class="upd">Data updated ${LAST_LOAD.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}</div>`:'') +
+    NAV_GROUPS.map(([g,items])=>{ const vis=items.filter(([k])=>canEdit() || k!=='import'); if(!vis.length) return '';
+      return `<div class="grp">${g}</div>` + vis.map(([k,ic])=>`<button class="nv ${VIEW===k?'on':''}" onclick="go('${k}');document.body.classList.remove('navopen')"><span class="i">${ic}</span><span>${VIEW_NAME[k]}</span>${k==='today'&&red?`<span class="badge">${red}</span>`:''}</button>`).join(''); }).join('') +
     (MODE==='online'
-      ? `<div class="foot"><b style="color:#fff">${esc(ME?.name||'')}</b> · ${esc(ME?.role||'')}<br><span id="syncState"></span><br>${Object.keys(DB.orders).length} PO lines<br><a href="javascript:logout()" style="color:#9fc1ff">Log out</a></div>`
-      : `<div class="foot">${Object.keys(DB.orders).length} PO lines saved<br>Data is kept in this browser</div>`);
+      ? `<div class="foot"><div class="av">${esc((ME?.name||'?').trim().split(/\s+/).map(w=>w[0]).join('').slice(0,2).toUpperCase())}</div><div><b>${esc(ME?.name||'')}</b> · ${esc(ME?.role||'')}<br><span id="syncState"></span><br>${Object.keys(DB.orders).length} PO lines · <a href="javascript:logout()">Log out</a></div></div>`
+      : `<div class="foot"><div class="av">💾</div><div>${Object.keys(DB.orders).length} PO lines saved<br>Data is kept in this browser</div></div>`);
   if(MODE==='online') setSync(SYNC.state, SYNC.error); updateSaveBtn();
 }
 function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, report:vReport, tasks:vTasks, styleacc:vStyleAcc, techpacks:vTechpacks, acc:vAcc, fabric:vFabric, subs:vSubs, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
@@ -979,7 +1144,9 @@ function vToday(){
   const pcsOpen = open.reduce((s,o)=>s+(o.pcs||0),0);
   const row = ({o,a}) => `<tr class="click" onclick="openOrder('${esc(o.id)}')"><td><span class="dot ${a.level}"></span></td><td>${esc(o.style)}</td><td>${esc(o.po)}</td><td>${esc(o.colour)} <span class="muted small">${esc(o.pack)}</span></td><td>${showDate(o.ff)}</td><td class="num">${daysCell(a.days)}</td><td class="small" style="white-space:normal">${esc(a.reasons.join(' · '))}</td></tr>`;
   const tbl = (list, empty) => list.length ? `<div class="tablewrap" style="max-height:420px"><table><thead><tr><th></th><th>Style</th><th>PO</th><th>Colour / pack</th><th>FF date</th><th class="num">Days</th><th>Why</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>` : `<p class="muted">${empty}</p>`;
-  return `<h2>Today</h2><p class="sub">${showDate(T)} · red = FF within ${S.red} days with something not booked or fabric not in-house · warning = within ${S.amber} days</p>
+  const hr = new Date().getHours(), hi = hr<12?'Good morning':hr<17?'Good afternoon':'Good evening';
+  return `<div class="hello"><div><h2>${hi}${ME?.name?', '+esc(ME.name.split(' ')[0]):''} 👋</h2><div class="date">${new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · ${open.length} open PO lines</div></div>
+    <div class="legend"><span><span class="dot red"></span>Red: FF within ${S.red} days with something not booked or fabric not in-house</span><span><span class="dot amber"></span>Warning: within ${S.amber} days</span></div></div>
   <div class="kpis">
     <div class="kpi red" onclick="F.alert='red';go('orders')"><div class="v">${red.length}</div><div class="l">Red alerts</div></div>
     <div class="kpi amber" onclick="F.alert='amber';go('orders')"><div class="v">${amber.length}</div><div class="l">Warnings</div></div>
