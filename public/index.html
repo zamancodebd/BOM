@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Merchandising TNA Dashboard</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta name="theme-color" content="#121a2e">
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 <style>
@@ -28,6 +31,18 @@ nav h1{font-size:15px;color:#fff;margin:18px 16px 14px;line-height:1.25}
 #loading .lbox{background:#fff;border:1px solid var(--line);border-radius:12px;padding:24px 30px;display:flex;flex-direction:column;align-items:center;gap:14px;box-shadow:0 8px 30px rgba(20,30,50,.12);min-width:220px}
 .spinner{width:42px;height:42px;border-radius:50%;border:4px solid #dfe5ef;border-top-color:var(--accent);animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+nav h1 .logo img{width:100%;height:100%;object-fit:contain}
+.lbrand{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.lbrand img{width:52px;height:52px;object-fit:contain}
+.lbrand b{display:block;font-size:15px}
+.lbrand span{font-size:12px;color:var(--muted)}
+.lbuyer{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:6px;padding-top:12px;border-top:1px solid var(--line);font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.lbuyer img{height:22px;border-radius:3px}
+.hello-r{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.buyerbadge{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.buyerbadge img{height:26px;border-radius:4px;box-shadow:var(--shadow)}
+.buyerbadge b{font-size:13px;color:var(--ink);text-transform:none;letter-spacing:0}
+@media(max-width:900px){ .hello-r{align-items:flex-start} }
 #loading .lmsg{font-size:14px;color:var(--ink);text-align:center;max-width:280px;white-space:pre-line}
 .navbtns{display:flex;gap:6px;margin:0 12px 10px}
 .navbtns .refresh{margin:0;flex:1}
@@ -235,7 +250,7 @@ main{padding:20px 28px 60px}
 /* ---- sidebar */
 nav{width:236px;background:var(--nav);color:var(--nav-ink);position:sticky;top:0;height:100vh;overflow-y:auto;scrollbar-width:thin}
 nav h1{display:flex;align-items:center;gap:10px;margin:18px 16px 16px;font-size:15px}
-nav h1 .logo{width:38px;height:34px;border-radius:9px;background:linear-gradient(135deg,#4f73ff,#2a46b0);display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:800;letter-spacing:.04em;flex-shrink:0;color:#fff}
+nav h1 .logo{width:40px;height:40px;border-radius:10px;background:#fff;padding:4px;display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:800;letter-spacing:.04em;flex-shrink:0;color:#fff}
 nav h1 small{color:#7f8aa6}
 nav .grp{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:#6b7794;margin:14px 20px 4px;font-weight:600}
 nav button.nv{all:unset;box-sizing:border-box;cursor:pointer;margin:1px 10px;padding:8px 10px;border-radius:8px;display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--nav-ink);width:calc(100% - 20px)}
@@ -504,9 +519,12 @@ async function refreshRemote(){
 window.addEventListener('beforeunload', e=>{ if(MODE==='online' && SYNC.state!=='saved'){ e.preventDefault(); e.returnValue=''; } });
 
 /* ================= Login / first-time setup ================= */
+function loginBrand(){ return `<div class="lbrand"><img src="img/manami-logo.png" alt=""><div><b>Manami Fashions Ltd</b><span>Merchandising follow-up</span></div></div>`; }
+function buyerFoot(){ return `<div class="lbuyer"><span>Buyer</span><img src="img/matalan-logo.png" alt="Matalan"></div>`; }
 function showLogin(needsSetup, msg='', resetMode=false){
   const box = document.getElementById('login');
   box.innerHTML = `<form class="loginbox" onsubmit="doLogin(event, ${needsSetup})">
+    ${loginBrand()}
     <h2>${needsSetup?(resetMode?'Reset the Owner account':'Create the Owner account'):'TNA Dashboard'}</h2>
     <p class="sub">${resetMode?'Owner reset is switched on in Vercel. Enter the reset code and your new login. All existing logins are replaced; your order data is kept.':needsSetup?'First time here. This account can add other users and change everything.':'Please log in.'}</p>
     ${msg?`<p class="small" style="color:var(--red)">${esc(msg)}</p>`:''}
@@ -517,20 +535,21 @@ function showLogin(needsSetup, msg='', resetMode=false){
     <button class="btn primary" type="submit">${needsSetup?'Create account':'Log in'}</button>
     <p class="small muted" id="loginErr"></p>
     ${resetMode?'<p class="small"><a href="javascript:showLogin(false)">I already have a login → Log in</a></p>':''}
-    ${!needsSetup?'<div class="orline"><span>or</span></div><button type="button" class="btn" onclick="showMagic()">Email me a login link</button><p class="small muted">You stay logged in on this device for 30 days.<br>Forgot your password? Use the email link, or ask an Owner (Settings → Users).</p>':''}</form>`;
+    ${!needsSetup?'<div class="orline"><span>or</span></div><button type="button" class="btn" onclick="showMagic()">Email me a login link</button><p class="small muted">You stay logged in on this device for 30 days.<br>Forgot your password? Use the email link, or ask an Owner (Settings → Users).</p>':''}${buyerFoot()}</form>`;
   box.style.display='flex';
   const first = box.querySelector('input'); if(first) setTimeout(()=>first.focus(), 50);
 }
 function showMagic(msg=''){
   const box = document.getElementById('login');
   box.innerHTML = `<form class="loginbox" onsubmit="sendMagic(event)">
+    ${loginBrand()}
     <h2>Log in with email</h2>
     <p class="sub">Enter the email address on your account. We send you a link — click it and you are logged in for 30 days.</p>
     ${msg?`<p class="small" style="color:var(--red)">${esc(msg)}</p>`:''}
     <label>Email<input name="email" type="email" required autocomplete="email" placeholder="you@example.com"></label>
     <button class="btn primary" type="submit">Send me a login link</button>
     <p class="small muted" id="loginErr"></p>
-    <p class="small"><a href="javascript:showLogin(false)">← Log in with username and password</a></p></form>`;
+    <p class="small"><a href="javascript:showLogin(false)">← Log in with username and password</a></p>${buyerFoot()}</form>`;
   box.style.display='flex';
   setTimeout(()=>box.querySelector('input').focus(), 50);
 }
@@ -1111,7 +1130,7 @@ document.addEventListener('keydown', e=>{ if(e.key==='/' && !/INPUT|TEXTAREA|SEL
 function renderNav(){
   const red = openOrders().filter(o=>alertOf(o).level==='red').length;
   const pt=document.getElementById('pageTitle'); if(pt){ pt.textContent = VIEW_NAME[VIEW]||'Today'; document.getElementById('pageCrumb').textContent = VIEW_GROUP[VIEW] ? '· '+VIEW_GROUP[VIEW] : ''; document.title = (VIEW_NAME[VIEW]||'Today')+' · TNA Dashboard'; }
-  $('#nav').innerHTML = `<h1><span class="logo">TNA</span><span>TNA Dashboard<small>Merchandising follow-up</small></span></h1>` +
+  $('#nav').innerHTML = `<h1><span class="logo"><img src="img/manami-logo.png" alt="Manami Fashions"></span><span>TNA Dashboard<small>Manami Fashions Ltd</small></span></h1>` +
     `<div class="navbtns"><button class="savebtn" id="saveBtn" onclick="saveNow()" title="Save your changes now (Ctrl+S)">Save</button>` +
     `<button class="refresh" onclick="manualRefresh()" title="Save your changes and load the latest data">Refresh<small>${LAST_LOAD?'updated '+LAST_LOAD.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):''}</small></button>` + `</div>` +
     (LAST_LOAD?`<div class="upd">Data updated ${LAST_LOAD.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}</div>`:'') +
@@ -1129,6 +1148,11 @@ function alertChip(a){ if(a.level==='cancelled') return '<span class="chip grey"
 function daysCell(d){ if(d==null) return '<span class="muted">—</span>'; const s=DB.settings; const c = d<=s.red?'red':d<=s.amber?'amber':''; return `<span class="days ${c}">${d<0?d+' (late)':d}</span>`; }
 
 /* ================= View: Today ================= */
+function buyerBadge(lines){
+  const buyers = [...new Set((lines||[]).map(o=>String(o.buyer||'').trim().toUpperCase()).filter(Boolean))];
+  if(!buyers.length) return '';
+  return `<div class="buyerbadge"><span>Buyer</span>${buyers.map(b=>/MATALAN/.test(b)?'<img src="img/matalan-logo.png" alt="Matalan">':`<b>${esc(b)}</b>`).join('')}</div>`;
+}
 function vToday(){
   const all = Object.values(DB.orders);
   if(!all.length) return `<h2>Today</h2><p class="sub">${showDate(todayISO())}</p><div class="card empty">No orders yet. Go to <a href="#import" onclick="go('import')">Import</a> and upload your Order Summary Excel and buyer PO PDFs.</div>`;
@@ -1146,7 +1170,7 @@ function vToday(){
   const tbl = (list, empty) => list.length ? `<div class="tablewrap" style="max-height:420px"><table><thead><tr><th></th><th>Style</th><th>PO</th><th>Colour / pack</th><th>FF date</th><th class="num">Days</th><th>Why</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>` : `<p class="muted">${empty}</p>`;
   const hr = new Date().getHours(), hi = hr<12?'Good morning':hr<17?'Good afternoon':'Good evening';
   return `<div class="hello"><div><h2>${hi}${ME?.name?', '+esc(ME.name.split(' ')[0]):''}</h2><div class="date">${new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · ${open.length} open PO lines</div></div>
-    <div class="legend"><span><span class="dot red"></span>Red: FF within ${S.red} days with something not booked or fabric not in-house</span><span><span class="dot amber"></span>Warning: within ${S.amber} days</span></div></div>
+    <div class="hello-r">${buyerBadge(all)}<div class="legend"><span><span class="dot red"></span>Red: FF within ${S.red} days with something not booked or fabric not in-house</span><span><span class="dot amber"></span>Warning: within ${S.amber} days</span></div></div></div>
   <div class="kpis">
     <div class="kpi red" onclick="F.alert='red';go('orders')"><div class="v">${red.length}</div><div class="l">Red alerts</div></div>
     <div class="kpi amber" onclick="F.alert='amber';go('orders')"><div class="v">${amber.length}</div><div class="l">Warnings</div></div>
@@ -1921,7 +1945,7 @@ function vReport(){
     <button class="btn" onclick="window.print()">Print / PDF</button><button class="btn" onclick="exportStyleReport('${esc(st)}')">Export to Excel</button>
     ${canEdit()?`<button class="btn rohide" onclick="const n=prompt('New style number for ${esc(st)} (renames it everywhere)', '${esc(st)}'); if(n&&n.trim().toUpperCase()!=='${esc(st)}'){ renameStyle('${esc(st)}', n); RP.style=n.trim().toUpperCase(); save(); render(); toast('Style renamed everywhere'); }">Rename style</button>`:''}</div></div>
   <div class="card"><div class="hdr"><div><h2 style="margin:0">${esc(st)} <span class="muted" style="font-weight:400;font-size:15px">${esc((lines[0]?.desc||'').replace(/\s+(BLACK|NAVY|RED|GREEN|BLUE|ROYAL BLUE|ROYAL|BURG|BURGUNDY|WHITE|GREY|PINK|KHAKI|MULTI)\b.*$/i,''))}</span></h2>
-      <p class="small muted" style="margin:4px 0 0">${esc(lines[0]?.buyer||'')} · season ${esc(lines[0]?.season||'—')} · report ${showDate(todayISO())}</p></div>
+      <p class="small muted" style="margin:4px 0 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap">${/matalan/i.test(lines[0]?.buyer||'')?'<img src="img/matalan-logo.png" alt="Matalan" style="height:20px;border-radius:3px">':esc(lines[0]?.buyer||'')} · season ${esc(lines[0]?.season||'—')} · report ${showDate(todayISO())}</p></div>
       <div>${tp?`<span class="tplink" onclick="viewTP('${esc(tp.id)}')">Tech pack: ${esc(tp.title||tp.fileName)}</span>`:'<span class="small muted">No tech pack uploaded</span>'}</div></div>
     <div class="kpis" style="margin:12px 0 0">
       <div class="kpi"><div class="v">${lines.length}</div><div class="l">PO lines (${new Set(lines.map(o=>o.po)).size} POs)</div></div>
