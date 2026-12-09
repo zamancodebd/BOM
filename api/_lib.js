@@ -4,9 +4,12 @@ const { MongoClient } = require('mongodb');
 
 const COOKIE = 'tna_session';
 const SESSION_DAYS = 30;
-const KINDS = ['orders', 'subs', 'tests', 'styleTasks', 'techpacks', 'bookings'];                 // one Mongo document per record
-const BLOBS = ['fabricBook', 'fabricStock', 'fabricMeta', 'settings', 'log', 'imported']; // one document each
+const KINDS = ['orders', 'subs', 'tests', 'styleTasks', 'techpacks', 'bookings',      // one Mongo document per record
+  'accBook', 'cartons', 'inventory', 'labels', 'budgets', 'budgetLines'];               // bookings & store records (Excel import, then edited in the app)
+const BLOBS = ['fabricBook', 'fabricStock', 'fabricMeta', 'settings', 'log', 'imported',  // one document each
+  'accStock', 'yarnPI', 'fabricDetails', 'cartonSizes'];
 const ROLES = ['owner', 'editor', 'viewer'];
+const DEFAULT_BUYER = { id: 'matalan', name: 'Matalan' };   // existing data from before buyers were added goes here
 
 function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
 
@@ -64,7 +67,71 @@ async function requireUser(req, roles) {
   if (roles && !roles.includes(me.role)) throw httpError(403, 'Your role (' + me.role + ') cannot do this');
   return me;
 }
-function publicUser(u) { return { username: u._id, name: u.name || u._id, role: u.role, email: u.email || '', disabled: !!u.disabled, lastLogin: u.lastLogin || null }; }
+function publicUser(u) { return { username: u._id, name: u.name || u._id, role: u.role, email: u.email || '', disabled: !!u.disabled, lastLogin: u.lastLogin || null,
+  buyers: u.role === 'owner' ? [] : (Array.isArray(u.buyers) ? u.buyers : []) }; }
+
+// ---- Buyers ----
+// Every buyer has its own separate data (orders, fabric, tech packs, bookings, settings ...).
+// Records are stored as { _id: "<buyer>|<record id>", buyer, rid, data } and blobs as { _id: "<buyer>|<name>", buyer, name, data }.
+// Owners see every buyer. Editors and viewers see only the buyers listed on their user (user.buyers).
+const key = (buyer, id) => buyer + '|' + id;
+function cleanBuyerId(s) {
+  const id = String(s || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  if (id.length < 2) throw httpError(400, 'Buyer name must have at least 2 letters or numbers');
+  return id;
+}
+
+// One-time move of the data saved before buyers existed: everything goes under the default buyer (Matalan).
+// Safe to run more than once: it only touches records that have no buyer yet.
+async function ensureBuyers() {
+  if (global._tnaBuyersReady) return;
+  const d = await db();
+  const config = d.collection('config');
+  if (!(await config.findOne({ _id: 'buyersV1' }))) {
+    const now = new Date(), B = DEFAULT_BUYER.id;
+    await d.collection('buyers').updateOne({ _id: B }, { $setOnInsert: { name: DEFAULT_BUYER.name, created: now } }, { upsert: true });
+    for (const k of KINDS) {
+      const col = d.collection(k);
+      const old = await col.find({ buyer: { $exists: false } }).toArray();
+      for (let i = 0; i < old.length; i += 500) {
+        const part = old.slice(i, i + 500);
+        await col.bulkWrite(part.map(x => ({ replaceOne: { filter: { _id: key(B, x._id) },
+          replacement: { buyer: B, rid: String(x._id), data: x.data, updatedAt: x.updatedAt || now, updatedBy: x.updatedBy || '' }, upsert: true } })), { ordered: false });
+        await col.deleteMany({ _id: { $in: part.map(x => x._id) }, buyer: { $exists: false } });
+      }
+      await col.createIndex({ buyer: 1 });
+    }
+    const blobs = d.collection('blobs');
+    const oldBlobs = await blobs.find({ _id: { $in: BLOBS }, buyer: { $exists: false } }).toArray();
+    for (const x of oldBlobs) {
+      await blobs.replaceOne({ _id: key(B, x._id) }, { buyer: B, name: x._id, data: x.data, updatedAt: x.updatedAt || now, updatedBy: x.updatedBy || '' }, { upsert: true });
+      await blobs.deleteOne({ _id: x._id, buyer: { $exists: false } });
+    }
+    // Users made before buyers existed keep seeing the same data
+    await d.collection('users').updateMany({ role: { $ne: 'owner' }, buyers: { $exists: false } }, { $set: { buyers: [B] } });
+    await config.updateOne({ _id: 'buyersV1' }, { $set: { done: now } }, { upsert: true });
+  }
+  global._tnaBuyersReady = true;
+}
+async function allBuyers() {
+  await ensureBuyers();
+  const list = await (await db()).collection('buyers').find({}).sort({ name: 1 }).toArray();
+  return list.map(b => ({ id: b._id, name: b.name || b._id }));
+}
+async function buyersFor(me) {
+  const all = await allBuyers();
+  return me.role === 'owner' ? all : all.filter(b => me.buyers.includes(b.id));
+}
+// The buyer this request works on: the "X-Buyer" header sent by the dashboard, checked against what the user may see.
+async function useBuyer(req, me) {
+  const mine = await buyersFor(me);
+  if (!mine.length) throw httpError(403, me.role === 'owner' ? 'No buyers yet. Add one under Settings → Buyers.' : 'No buyer is assigned to your login yet. Ask an Owner to give you a buyer under Settings → Users.');
+  const want = String(req.headers['x-buyer'] || '').trim().toLowerCase();
+  if (!want) return mine[0];
+  const b = mine.find(x => x.id === want);
+  if (!b) throw httpError(403, 'You do not have access to that buyer. Choose another buyer at the top of the menu.');
+  return b;
+}
 
 // ---- Email (login links) via Resend: https://resend.com — needs RESEND_API_KEY in Vercel ----
 function cleanEmail(e, required) {
@@ -128,6 +195,6 @@ function handler(fn) {
   };
 }
 
-module.exports = { COOKIE, KINDS, BLOBS, ROLES, httpError, db, setSession, clearSession, currentUser, requireUser, publicUser,
+module.exports = { COOKIE, KINDS, BLOBS, ROLES, DEFAULT_BUYER, key, cleanBuyerId, ensureBuyers, allBuyers, buyersFor, useBuyer, httpError, db, setSession, clearSession, currentUser, requireUser, publicUser,
   hashPassword, checkPassword, cleanUsername, checkNewPassword, body, handler,
   cleanEmail, checkEmailFree, appUrl, sendEmail };

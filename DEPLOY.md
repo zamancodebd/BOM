@@ -82,6 +82,29 @@ You never need to send anyone your passwords or the database connection string.
 
 Give each person their username and starting password in person, and ask them to change it under **Settings → My password**.
 
+## Step 5b — Buyers (separate data for each buyer)
+
+Each buyer has its own orders, fabric, tech packs, booking forms, tests and settings. One buyer's users never see another buyer's data.
+
+- **Add a buyer:** Settings → **Buyers** → type the name (e.g. `Next`) → **Add buyer**. Then open it and import its files under **Import / export**.
+- **Switch buyer:** use the **Buyer** box at the top of the left menu. Your unsaved changes are saved first.
+- **Who sees what:** Owners see every buyer. For each Editor or Viewer, tick their buyers in Settings → **Users** (one or more). When you add a user, tick the buyers under **Buyers for this user**.
+- **Rename / delete:** Settings → Buyers. A buyer can only be deleted when it has no records left (download a backup, then use **Delete all data** while that buyer is open).
+- **Data from before buyers existed** is moved to the buyer **Matalan** automatically the first time the new version runs, and existing Editors/Viewers get Matalan. Nothing is lost.
+- Note: the PO PDF reader is made for **Matalan** PO PDFs. For other buyers, import with the Order Summary Excel file or ask for a reader for that buyer's PDF.
+
+From the command line: `node scripts/add-user.js --username rahim --role editor --buyers matalan,next`.
+
+## Step 5c — First set-up from your Excel files
+
+**Import / export → All Excel files at once (first set-up)**. Pick all your files together: Order Summary, TNA, fabric booking, accessories booking sheet, carton booking, inventory report, stock list and costing sheets. The preview shows which sheet goes where and which sheets are not used. Then press **Save to dashboard**.
+
+- Everything lands on **Materials → Bookings & store** (accessory bookings, carton bookings, store in-house & issue, stock, fabric bookings, yarn PI, label bookings, fabric consumption, carton sizes, costing). Every cell can be edited there; you can add or delete lines and export each table to Excel.
+- A line you change in the dashboard is marked **edited** and is never overwritten by a later Excel import. The same goes for PO fields and accessory statuses you change on the Orders page.
+- A file for another buyer (e.g. a Suncity costing sheet) is not imported while Matalan is open: open that buyer first.
+- The "Booking Web" sheet (supplier website logins) is never imported.
+- Viewers do not see costing sheets or prices.
+
 ## Step 6 — Use it like an app
 
 - **Windows (Chrome or Edge):** open the dashboard → browser menu **⋮** → **Cast, save and share → Install page as app** (Chrome) or **Apps → Install this site as an app** (Edge). It gets its own icon and window.
@@ -114,14 +137,12 @@ Files go straight from your browser to the storage, so large PDFs (up to 100 MB 
 
 ## Step 7 — Turn on the AI assistant (optional)
 
-The **AI assistant** page uses Claude (by Anthropic) to check your data and answer questions. It needs its own key, and Anthropic charges per use (pay as you go).
+The **AI assistant** page checks your data and answers questions. It uses **OpenAI** when `OPENAI_API_KEY` is set (otherwise Gemini with `GEMINI_API_KEY`, or Claude with `ANTHROPIC_API_KEY`). OpenAI charges per use.
 
-1. Go to **console.anthropic.com**, sign up, and add a payment method under **Billing** (you can buy a small prepaid credit, e.g. USD 10, and set a monthly limit).
-2. **API Keys → Create Key**, name it `tna-dashboard`, and copy it. Like the MongoDB string, this key is private: paste it only into Vercel.
-3. In Vercel: Project → **Settings → Environment Variables** → add `ANTHROPIC_API_KEY` with the key → **Save**, then **Deployments → ⋯ → Redeploy**.
-4. Optional: add `AI_DAILY_LIMIT` (for example `30`) to limit how many AI requests each user can make per day. The default is 60.
-
-**Cost guide:** "Check my data" on about 240 PO lines costs roughly USD 0.10–0.25 per run; a question costs roughly USD 0.05–0.15. Choosing a smaller selection (one style, or FF in the next 60 days) costs less.
+1. Go to **platform.openai.com** → **Billing**: add a payment method or prepaid credit, and set a monthly limit.
+2. **API keys → Create new secret key**, name it `tna-dashboard`, copy it (starts with `sk-`). Like the MongoDB string, this key is private: paste it **only into Vercel** — never into the code, GitHub, chats or emails.
+3. In Vercel: Project → **Settings → Environment Variables** → add `OPENAI_API_KEY` with the key → **Save**, then **Deployments → ⋯ → Redeploy**.
+4. Optional: `OPENAI_MODEL` (default `gpt-5.6`) to use another model your account has; `AI_PROVIDER` = `openai`, `gemini` or `claude` to force one when several keys are set; `AI_DAILY_LIMIT` (default 60) requests per user per day.
 
 **What the AI can and cannot do:** it reads the PO lines you select and suggests fixes. It never changes anything by itself — every change needs your **Apply** click, and each applied change is written in that PO's history. Viewers can ask questions but cannot run the data check.
 

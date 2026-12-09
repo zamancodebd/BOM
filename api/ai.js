@@ -2,12 +2,15 @@
 // Calls Google Gemini (or Claude, if that key is set instead) to review the data or answer a question. It never changes data itself:
 // the dashboard shows the suggestions and the user applies the ones they agree with.
 const L = require('./_lib');
-// Provider: Google Gemini when GEMINI_API_KEY is set (default), otherwise Claude when ANTHROPIC_API_KEY is set.
-// AI_PROVIDER=gemini|claude forces one. GEMINI_MODEL picks the Gemini model (default below).
+// Provider: OpenAI when OPENAI_API_KEY is set, otherwise Google Gemini (GEMINI_API_KEY), otherwise Claude (ANTHROPIC_API_KEY).
+// AI_PROVIDER=openai|gemini|claude forces one. OPENAI_MODEL / GEMINI_MODEL pick the model (defaults below).
+// The keys live only in Vercel → Settings → Environment Variables, never in the code.
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-5.6';
 function provider() {
   const f = String(process.env.AI_PROVIDER || '').toLowerCase();
-  if (f === 'gemini' || f === 'claude') return f;
+  if (f === 'openai' || f === 'gemini' || f === 'claude') return f;
+  if (process.env.OPENAI_API_KEY) return 'openai';
   if (process.env.GEMINI_API_KEY) return 'gemini';
   if (process.env.ANTHROPIC_API_KEY) return 'claude';
   return '';
@@ -80,8 +83,10 @@ module.exports = L.handler(async (req, res) => {
   const b = L.body(req);
   const mode = b.mode === 'ask' ? 'ask' : 'check';
   const me = await L.requireUser(req, mode === 'check' ? ['owner', 'editor'] : null);
+  const buyer = await L.useBuyer(req, me);   // checks the user may see this buyer; its name goes into the instructions
   const prov = provider();
-  if (!prov) throw L.httpError(500, 'No AI key is set. Add GEMINI_API_KEY (from aistudio.google.com) in Vercel → Project → Settings → Environment Variables, then redeploy.');
+  if (!prov) throw L.httpError(500, 'No AI key is set. Add OPENAI_API_KEY (from platform.openai.com) in Vercel → Project → Settings → Environment Variables, then redeploy.');
+  if (prov === 'openai' && !process.env.OPENAI_API_KEY) throw L.httpError(500, 'OPENAI_API_KEY is not set in Vercel. Add it, then redeploy.');
   if (prov === 'gemini' && !process.env.GEMINI_API_KEY) throw L.httpError(500, 'GEMINI_API_KEY is not set in Vercel. Add it, then redeploy.');
   if (prov === 'claude' && !process.env.ANTHROPIC_API_KEY) throw L.httpError(500, 'ANTHROPIC_API_KEY is not set in Vercel. Add it, then redeploy.');
   const rows = Array.isArray(b.rows) ? b.rows.slice(0, 600) : [];
@@ -111,12 +116,12 @@ module.exports = L.handler(async (req, res) => {
   }
   turns.push({ role: 'user', text: task });
   const dataBlock = '<data>\n' + data + '\n</data>';
-  const system = SYSTEM + (mode === 'ask' ? '\n\nThis is a chat. Reply to the latest message and use the earlier messages for context (e.g. "those POs", "and for navy?"). The data block at the start is the current state of the PO lines. If a question is unclear, give your best answer and say what you assumed, or ask one short question back.' : '')
+  const system = SYSTEM.replace('buyer: Matalan', 'buyer: ' + buyer.name.replace(/[^\w .&'-]/g, '')) + (mode === 'ask' ? '\n\nThis is a chat. Reply to the latest message and use the earlier messages for context (e.g. "those POs", "and for navy?"). The data block at the start is the current state of the PO lines. If a question is unclear, give your best answer and say what you assumed, or ask one short question back.' : '')
     + '\n\nAlways reply with JSON that matches the given schema.';
   const schema = mode === 'check' ? CHECK_SCHEMA : ASK_SCHEMA;
 
-  const r = prov === 'gemini'
-    ? await callGemini({ system, turns, dataBlock, schema })
+  const r = prov === 'openai' ? await callOpenAI({ system, turns, dataBlock, schema, mode })
+    : prov === 'gemini' ? await callGemini({ system, turns, dataBlock, schema })
     : await callClaude({ system, turns, dataBlock, schema, mode });
 
   let out;
@@ -127,6 +132,47 @@ module.exports = L.handler(async (req, res) => {
   await (await L.db()).collection('audit').insertOne({ t: new Date(), user: me.username, ai: mode, provider: prov, model: r.model, rows: rows.length, tokens: r.tokens });
   return res.status(200).json({ mode, ...out, model: r.model });
 });
+
+// ---------- OpenAI (Chat Completions with a strict JSON schema) ----------
+async function callOpenAI({ system, turns, dataBlock, schema, mode }) {
+  const model = OPENAI_MODEL;
+  const messages = [{ role: 'system', content: system }, ...turns.map((t, i) => ({ role: t.role === 'assistant' ? 'assistant' : 'user', content: i === 0 ? dataBlock + '\n\n' + t.text : t.text }))];
+  const body = { model, messages, max_completion_tokens: 16000, reasoning_effort: mode === 'check' ? 'medium' : 'low',
+    response_format: { type: 'json_schema', json_schema: { name: mode === 'check' ? 'data_check' : 'answer', strict: true, schema } } };
+  // Stop before Vercel's limit (60 s) so the page gets a clear message instead of a bare 504.
+  const deadline = Date.now() + Number(process.env.AI_TIMEOUT_MS || 50000);
+  const send = async payload => {
+    const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), Math.max(5000, deadline - Date.now()));
+    try {
+      const r = await fetch('https://api.openai.com/v1/chat/completions', { method: 'POST', signal: ctrl.signal,
+        headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      let j = null; try { j = await r.json(); } catch (e) {}
+      return { status: r.status, j };
+    } catch (e) {
+      if (ctrl.signal.aborted) throw L.httpError(504, 'The AI took too long to answer. Try again, or choose a smaller selection under "Looks at" (for example one style or FF in the next 60 days).');
+      throw L.httpError(502, 'Could not reach OpenAI: ' + (e.message || e));
+    } finally { clearTimeout(timer); }
+  };
+  let { status, j } = await send(body);
+  const errMsg = () => String((j && j.error && j.error.message) || '');
+  // Older or non-reasoning models do not accept reasoning_effort: try once without it.
+  if (status === 400 && /reasoning/i.test(errMsg())) { delete body.reasoning_effort; ({ status, j } = await send(body)); }
+  if (status !== 200) {
+    const m = errMsg(); console.error('OpenAI error', status, m.slice(0, 500));
+    if (status === 401) throw L.httpError(500, 'The OPENAI_API_KEY in Vercel was refused. Create a new key at platform.openai.com → API keys, put it in Vercel, then redeploy.');
+    if (status === 429) throw L.httpError(429, /quota|billing|credit/i.test(m) ? 'OpenAI says the account has no credit left. Add credit under platform.openai.com → Billing.' : 'OpenAI is busy (too many requests). Wait a minute and try again.');
+    if (status === 404 || /model/i.test(m) && /not exist|not found|access/i.test(m)) throw L.httpError(502, 'The OpenAI model "' + model + '" is not available for this key. Set OPENAI_MODEL in Vercel to a model your account can use, then redeploy.');
+    if (status >= 500) throw L.httpError(502, 'OpenAI is having trouble right now (' + status + '). Please try again in a minute.');
+    throw L.httpError(502, 'OpenAI error ' + status + ': ' + m.slice(0, 300));
+  }
+  const ch = j.choices && j.choices[0]; const msg = ch && ch.message;
+  if (msg && msg.refusal) throw L.httpError(422, 'The AI declined this request. Try rephrasing the question.');
+  if (ch && ch.finish_reason === 'length') throw L.httpError(422, 'The answer was too long. Try a smaller selection (for example one style or one month).');
+  const text = (msg && msg.content) || '';
+  if (!text) throw L.httpError(502, 'OpenAI returned an empty answer. Please try again.');
+  const u = j.usage || {};
+  return { text, model: j.model || model, tokens: { in: u.prompt_tokens, out: u.completion_tokens } };
+}
 
 // ---------- Google Gemini ----------
 let geminiModelCache = null;

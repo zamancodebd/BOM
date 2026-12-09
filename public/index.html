@@ -329,6 +329,12 @@ tbody tr:hover td{background:#f2f6ff!important}
   .refresh small{display:inline}
 }
 @media print{ #topbar,.navscrim{display:none!important} }
+nav .buyersw{margin:0 12px 10px;padding:8px 10px;border:1px solid #2a3654;border-radius:8px;background:#18213a;font-size:12px;color:#8f9bb3}
+nav .buyersw label{display:block;margin-bottom:4px;text-transform:uppercase;letter-spacing:.06em;font-size:10.5px}
+nav .buyersw select{width:100%;background:#0f1628;color:#fff;border:1px solid #33416a;border-radius:6px;padding:6px 8px;font-size:13.5px;font-weight:600}
+nav .buyersw b{display:block;color:#fff;font-size:13.5px}
+.bchk{display:inline-flex;align-items:center;gap:4px;margin:2px 10px 2px 0;white-space:nowrap}
+.bchk input{margin:0}
 </style>
 </head>
 <body>
@@ -357,6 +363,7 @@ tbody tr:hover td{background:#f2f6ff!important}
 <input type="file" id="fileTNA" accept=".xlsx,.xls" hidden>
 <input type="file" id="fileBackup" accept=".json" hidden>
 <input type="file" id="fileFab" accept=".xlsx,.xls,.xlsm" multiple hidden>
+<input type="file" id="fileBook" accept=".xlsx,.xls,.xlsm" multiple hidden>
 <input type="file" id="fileTP" accept=".pdf,application/pdf" multiple hidden>
 <div class="tpview" id="tpView"></div>
 
@@ -399,10 +406,13 @@ const TEST_STATUS = ['Sent','Mail Confirmation','Pass','Fail'];
 
 let DB = null;           // filled by boot()
 let MODE = 'local';      // 'local' = this browser only (file opened from disk); 'online' = Vercel + MongoDB
-let ME = null;           // logged-in user {username,name,role}
-const KINDS = ['orders','subs','tests','styleTasks','techpacks','bookings'], BLOBS = ['fabricBook','fabricStock','fabricMeta','settings','log','imported'];
+let ME = null;           // logged-in user {username,name,role,buyers}
+let BUYER = '';          // buyer whose data is open (online mode); sent to the server as the X-Buyer header
+let BUYERS = [];         // buyers this user can open [{id,name}]
+try{ BUYER = localStorage.getItem('tna-buyer') || ''; }catch(e){}
+const KINDS = ['orders','subs','tests','styleTasks','techpacks','bookings','accBook','cartons','inventory','labels','budgets','budgetLines'], BLOBS = ['fabricBook','fabricStock','fabricMeta','settings','log','imported','accStock','yarnPI','fabricDetails','cartonSizes'];
 let SNAP = null, SYNC = {timer:null, busy:false, again:false, state:'saved', error:''};
-function blankDB(){ return {orders:{}, subs:{}, tests:{}, styleTasks:{}, techpacks:{}, bookings:{}, fabricBook:[], fabricStock:[], fabricMeta:{}, settings:{red:30, amber:45, inhouseBuffer:21, tolerance:98}, log:[], imported:{}}; }
+function blankDB(){ return {orders:{}, subs:{}, tests:{}, styleTasks:{}, techpacks:{}, bookings:{}, accBook:{}, cartons:{}, inventory:{}, labels:{}, budgets:{}, budgetLines:{}, accStock:[], yarnPI:[], fabricDetails:[], cartonSizes:[], fabricBook:[], fabricStock:[], fabricMeta:{}, settings:{red:30, amber:45, inhouseBuffer:21, tolerance:98}, log:[], imported:{}}; }
 function load(){
   try{ const d = JSON.parse(localStorage.getItem(STORE_KEY)); if(d && d.orders) return Object.assign(blankDB(), d); }catch(e){}
   return blankDB();
@@ -423,7 +433,9 @@ async function api(path, opts={}){
   busy(1); try{ return await apiCall(path, opts); } finally{ busy(-1); }
 }
 async function apiCall(path, opts={}){
-  const r = await fetch(path, {method:opts.body?'POST':'GET', headers:opts.body?{'Content-Type':'application/json'}:{}, body:opts.body?JSON.stringify(opts.body):undefined, credentials:'same-origin'});
+  const headers = opts.body ? {'Content-Type':'application/json'} : {};
+  if(BUYER) headers['X-Buyer'] = BUYER;
+  const r = await fetch(path, {method:opts.body?'POST':'GET', headers, body:opts.body?JSON.stringify(opts.body):undefined, credentials:'same-origin'});
   let j=null; try{ j = await r.json(); }catch(e){}
   if(!r.ok){
     let msg = (j&&j.error) || `Server error ${r.status}`;
@@ -470,7 +482,11 @@ function setSync(state, err=''){
   el.style.color = state==='error' ? '#ff8a8a' : ''; el.title = err;
 }
 async function loadRemote(){
-  const r = await api('/api/data'); ME = r.user;
+  let r;
+  try{ r = await api('/api/data'); }
+  catch(e){ if(e.status===403 && BUYER){ BUYER=''; r = await api('/api/data'); } else throw e; }   // saved buyer no longer allowed: open the first one
+  ME = r.user; BUYERS = r.buyers || []; BUYER = r.buyer ? r.buyer.id : '';
+  try{ localStorage.setItem('tna-buyer', BUYER); }catch(e){}
   DB = Object.assign(blankDB(), r.data); DB.settings = Object.assign(blankDB().settings, r.data.settings||{});
   KINDS.forEach(k=>DB[k]=DB[k]||{}); BLOBS.forEach(b=>{ if(DB[b]==null) DB[b]=blankDB()[b]; });
   SNAP = snapshot(); document.body.classList.toggle('ro', !canEdit());
@@ -511,6 +527,23 @@ async function manualRefresh(){
     toast('Up to date');
   }catch(e){ alert(e.message); }
   finally{ hideLoading(); window.__refreshing=false; const b=document.querySelector('.refresh'); if(b) b.classList.remove('spin'); }
+}
+// Open another buyer: save this buyer's changes first, then load the other buyer's data
+async function switchBuyer(id){
+  if(!id || id===BUYER) return;
+  if(PENDING && !confirm('Your import preview will be closed. Switch buyer anyway?')){ renderNav(); return; }
+  showLoading('Saving your changes…');
+  try{
+    clearTimeout(SYNC.timer);
+    if(diffDB().n){ await syncNow(); if(SYNC.state==='error') throw new Error('Your changes for this buyer could not be saved, so the buyer was not switched: '+(SYNC.error||'please try again')); }
+    const before = BUYER; BUYER = id;
+    document.getElementById('loadingMsg').textContent = 'Loading '+((BUYERS.find(b=>b.id===id)||{}).name||id)+'…';
+    try{ await loadRemote(); }catch(e){ BUYER = before; throw e; }
+    if(CUR) closeDrawer(); CUR=null; PENDING=null;
+    AI.chat=[]; AI.check=null; AI.ask=null; AI.done={}; saveChat();
+    render(); toast('Now showing '+((BUYERS.find(b=>b.id===BUYER)||{}).name||BUYER));
+  }catch(e){ alert(e.message); renderNav(); }
+  finally{ hideLoading(); }
 }
 async function refreshRemote(){
   if(MODE!=='online' || SYNC.state!=='saved' || CUR || PENDING || document.hidden) return;
@@ -589,6 +622,7 @@ async function boot(){
   }catch(e){
     hideLoading();
     if(e.status===404 || e.status===405 || !e.status){ MODE='local'; DB=load(); LAST_LOAD=new Date(); render(); return; }   // no API here: work in this browser
+    if(e.status===403){ document.getElementById('main').innerHTML = `<div class="card" style="border-color:var(--amber)"><h3>No buyer to show</h3><p>${esc(e.message)}</p><p><a href="javascript:logout()">Log out</a></p></div>`; return; }
     document.getElementById('main').innerHTML = `<div class="card" style="border-color:var(--red)"><h3>The server is not set up yet</h3><p>${esc(e.message)}</p><p class="small muted">See DEPLOY.md, step 4.</p></div>`;
   }
 }
@@ -608,6 +642,7 @@ function toISODate(v){
   if(typeof v === 'number'){ if(v<20000||v>80000) return ''; const t=new Date(Date.UTC(1899,11,30)+Math.round(v)*86400000); return t.toISOString().slice(0,10); }
   if(v instanceof Date) return iso(v.getFullYear(), v.getMonth()+1, v.getDate());
   const s = String(v).trim();
+  if(/^\d{5}(\.\d+)?$/.test(s)) return toISODate(+s);
   let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if(m) return iso(+m[1],+m[2],+m[3]);
   m = s.match(/^(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{2,4})$/); if(m){ let y=+m[3]; if(y<100) y+=2000; return iso(y,+m[2],+m[1]); }
   m = s.match(/^(\d{1,2})-([A-Za-z]{3})-(\d{2,4})$/);
@@ -766,7 +801,7 @@ function mergeOrders(list, source){
     if(source==='PO PDF'){ n.pdfAt = n.pdfPrinted || new Date().toISOString(); }
     if(!ex && pdfPO && pdfPO.has(n.po)){ skipped.push(n); return; }   // PO comes from a PDF and has no such colour/pack line
     if(!ex){ n.ship = n._shipQty ? [{date:'', qty:n._shipQty, note:'From '+source}] : []; delete n._shipQty; n.notes=''; n.created=new Date().toISOString(); DB.orders[n.id]=n; added++; return; }
-    const keep = {ship:ex.ship, status:ex.status, notes:ex.notes, inspection:ex.inspection, created:ex.created, ffOriginal:ex.ffOriginal, delayReason:ex.delayReason};
+    const keep = {ship:ex.ship, status:ex.status, notes:ex.notes, inspection:ex.inspection, created:ex.created, ffOriginal:ex.ffOriginal, delayReason:ex.delayReason, _ed:ex._ed};
     if(ex.ff && n.ff && ex.ff!==n.ff && !ex.ffOriginal) keep.ffOriginal = ex.ff;
     if(!n.ff) n.ff = ex.ff;
     // Newest file wins for everything that file contains. A PO PDF has no accessory status, fabric or price,
@@ -787,7 +822,12 @@ function mergeOrders(list, source){
     const changes = diffFields(ex, n); if(changes.length){ keep.history = [{t:new Date().toISOString(), what:`${source} update: ${changes.join('; ')}`}, ...(ex.history||[])].slice(0,100); }
     if(n._shipQty && !(ex.ship||[]).length) keep.ship=[{date:'',qty:n._shipQty,note:'From '+source}];
     delete n._shipQty;
-    DB.orders[n.id] = Object.assign({}, ex, n, keep); updated++;
+    const merged = Object.assign({}, ex, n, keep);
+    // Values changed in the dashboard win over the file: accessory lines set by hand, fabric status, and any field edited
+    if(ex.acc && merged.acc && merged.acc!==ex.acc){ merged.acc = Object.assign({}, merged.acc); Object.entries(ex.acc).forEach(([k,a])=>{ if(a && a.manual) merged.acc[k]=a; }); }
+    if(ex.fabric?.override){ merged.fabric = Object.assign({}, merged.fabric||{}, {override:ex.fabric.override}); }
+    Object.keys(ex._ed||{}).forEach(p=>{ if(p.startsWith('acc.')) return; const v=getPath(ex,p); if(v===undefined) return; const ps=p.split('.'); let t=merged; for(let i=0;i<ps.length-1;i++){ t[ps[i]]=Object.assign({}, t[ps[i]]||{}); t=t[ps[i]]; } t[ps.at(-1)]=v; });
+    DB.orders[n.id] = merged; updated++;
   });
   [...new Set(list.map(n=>n.style))].forEach(st=>{ if(styleAccSel(st)) applyStyleAccToOrders(st, source+' import'); });
   logChange(`${source} import: ${added} new, ${updated} updated${skipped.length?`, ${skipped.length} skipped (PO from PDF)`:''}${mismatches.length?`, ${mismatches.length} qty differences`:''}`);
@@ -960,7 +1000,7 @@ function fabricInfo(o){
     let status;
     if(cover!=null && cover>=0.97) status='inhouse';
     else if(!stock.length && book.length && book.every(e=>e.inDate)) status='inhouse';
-    else if(pi>0 || inv>0 || rec>0) status='booked';
+    else if(pi>0 || inv>0 || rec>0 || book.some(e=>e.bookDate && e.booking>0)) status='booked';
     else status='pending';
     res = {status, book, stock, bookQty, pi, inv, rec, pct, cover, parts, eta:etas.at(-1)||'', issued:stock.reduce((s,e)=>s+e.issued,0), stockQty:stock.reduce((s,e)=>s+e.stock,0)};
   }
@@ -1103,13 +1143,13 @@ async function parsePOPdf(file){ const lines = await pdfLines(await file.arrayBu
 
 /* ================= UI: navigation ================= */
 const VIEWS = [
-  ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['report','Style report'],['tasks','Style tasks'],['styleacc','Style accessories'],['techpacks','Tech packs'],['acc','Accessories'],['fabric','Fabric'],['bookings','Booking forms'],
+  ['today','Today'],['ai','AI assistant'],['orders','Orders'],['styles','Style wall'],['report','Style report'],['tasks','Style tasks'],['styleacc','Style accessories'],['techpacks','Tech packs'],['acc','Accessories'],['fabric','Fabric'],['bookings','Booking forms'],['records','Bookings & store'],
   ['tests','Tests'],['ship','Inspection & shipment'],['import','Import / export'],['settings','Settings']
 ];
 const NAV_GROUPS = [
   ['Daily',               [['today'],['ai']]],
   ['Orders & styles',     [['orders'],['styles'],['report'],['tasks'],['techpacks']]],
-  ['Materials',           [['styleacc'],['acc'],['bookings'],['fabric']]],
+  ['Materials',           [['styleacc'],['acc'],['records'],['bookings'],['fabric']]],
   ['Quality & shipment',  [['tests'],['ship']]],
   ['Data',                [['import'],['settings']]],
 ];
@@ -1151,6 +1191,9 @@ function renderNav(){
   $('#nav').innerHTML = `<h1><span class="logo"><img src="img/manami-logo.png" alt="Manami Fashions"></span><span>TNA Dashboard<small>Manami Fashions Ltd</small></span></h1>` +
     `<div class="navbtns"><button class="savebtn" id="saveBtn" onclick="saveNow()" title="Save your changes now (Ctrl+S)">Save</button>` +
     `<button class="refresh" onclick="manualRefresh()" title="Save your changes and load the latest data">Refresh<small>${LAST_LOAD?'updated '+LAST_LOAD.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):''}</small></button>` + `</div>` +
+    (MODE==='online' && BUYERS.length ? `<div class="buyersw"><label>Buyer</label>${BUYERS.length>1
+      ? `<select onchange="switchBuyer(this.value)" title="Switch buyer">${BUYERS.map(b=>`<option value="${esc(b.id)}" ${b.id===BUYER?'selected':''}>${esc(b.name)}</option>`).join('')}</select>`
+      : `<b>${esc((BUYERS[0]||{}).name||'')}</b>`}</div>` : '') +
     (LAST_LOAD?`<div class="upd">Data updated ${LAST_LOAD.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}</div>`:'') +
     NAV_GROUPS.map(([g,items])=>{ const vis=items.filter(([k])=>canEdit() || k!=='import'); if(!vis.length) return '';
       return `<div class="grp">${g}</div>` + vis.map(([k])=>`<button class="nv ${VIEW===k?'on':''}" onclick="go('${k}');document.body.classList.remove('navopen')"><span>${VIEW_NAME[k]}</span>${k==='today'&&red?`<span class="badge">${red}</span>`:''}</button>`).join(''); }).join('') +
@@ -1159,7 +1202,7 @@ function renderNav(){
       : `<div class="foot"><div class="av">TNA</div><div>${Object.keys(DB.orders).length} PO lines saved<br>Data is kept in this browser</div></div>`);
   if(MODE==='online') setSync(SYNC.state, SYNC.error); updateSaveBtn();
 }
-function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, report:vReport, tasks:vTasks, styleacc:vStyleAcc, techpacks:vTechpacks, acc:vAcc, fabric:vFabric, bookings:vBookings, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
+function render(){ if(!DB) return; if(MODE==='online' && !ME) return; if(!canEdit() && ['import'].includes(VIEW)) VIEW='today'; FABCACHE.clear(); renderNav(); const fn = {today:vToday, ai:vAI, orders:vOrders, styles:vStyles, report:vReport, tasks:vTasks, styleacc:vStyleAcc, techpacks:vTechpacks, acc:vAcc, fabric:vFabric, bookings:vBookings, records:vRecords, tests:vTests, ship:vShip, import:vImport, settings:vSettings}[VIEW] || vToday; $('#main').innerHTML = fn(); if(VIEW==='settings' && ME?.role==='owner') loadUsers(); }
 window.addEventListener('hashchange', ()=>{ const v=location.hash.slice(1); if(v && v!==VIEW){ VIEW=v; render(); } });
 
 function alertChip(a){ if(a.level==='cancelled') return '<span class="chip grey">Cancelled</span>'; if(a.level==='shipped') return '<span class="chip grey">Shipped</span>'; if(a.level==='late') return '<span class="chip red">Past FF</span>'; if(a.level==='red') return '<span class="chip red">Red</span>'; if(a.level==='amber') return '<span class="chip amber">Warning</span>'; return '<span class="chip green">OK</span>'; }
@@ -1362,6 +1405,7 @@ function sheetSet(id, key, type, el){
     const parts=key.split('.'); let t=o; for(let i=0;i<parts.length-1;i++){ t[parts[i]]=t[parts[i]]??{}; t=t[parts[i]]; }
     old=t[parts.at(-1)];
     if(type==='size' && val===null){ delete t[parts.at(-1)]; } else t[parts.at(-1)]=val;
+    o._ed = o._ed||{}; o._ed[key]=1;
     if(key==='ff' && old && old!==val && !o.ffOriginal) o.ffOriginal=old;
     if(type==='size'){ o.units=Object.values(o.sizes||{}).reduce((s2,v)=>s2+(+v||0),0); o.pcs=o.units*(o.pcsPerPack||1); }
     if(key==='units'||key==='pcsPerPack'){ o.pcs=(o.units||0)*(o.pcsPerPack||1); }
@@ -1430,6 +1474,7 @@ function upd(path, val, label){
   const old=t[parts.at(-1)]; if(old===val) return;
   if(path==='ff' && o.ff && !o.ffOriginal) o.ffOriginal=o.ff;
   t[parts.at(-1)] = val; if(parts[0]==='acc') o.acc[parts[1]].manual=true;
+  o._ed = o._ed||{}; o._ed[path]=1;
   o.history = o.history||[]; o.history.unshift({t:new Date().toISOString(), what:`${label||path}: ${old??''} → ${val}`});
   save(); drawOrder();
 }
@@ -1466,6 +1511,7 @@ function drawOrder(){
     <label>PI${inp('fabric.pi',o.fabric?.pi)}</label><label>ETD${inp('fabric.etd',o.fabric?.etd,'date')}</label><label>ETA${inp('fabric.eta',o.fabric?.eta,'date')}</label>
     <label style="grid-column:1/-1">Fabrication${inp('fabric.fabrication',o.fabric?.fabrication)}</label>
   </div>
+  ${recOrderHTML(o)}
   <h3>Approvals & inspection</h3>
   <div class="fields">
     <label>PP / GA sample target${inp('pp.target',o.pp?.target,'date')}</label><label>PP / GA sample actual${inp('pp.actual',o.pp?.actual,'date')}</label>
@@ -2058,7 +2104,7 @@ function accName(k){ if(String(k).startsWith('x:')) return String(k).slice(2); r
 function isCartonAcc(k, name){ return k==='carton' || /carton/i.test(name||''); }
 function bookMemo(k){ DB.settings.bookMemo = DB.settings.bookMemo || {}; return DB.settings.bookMemo[k] = DB.settings.bookMemo[k] || {items:{}}; }
 function bkDays(d){ if(d==null) return ''; return `<span class="days ${d<0?'red':d<=7?'amber':''}">${d<0?(-d)+' late':d}</span>`; }
-function bookingPOs(b){ return [...new Set((b.lines||[]).map(l=>l.po))]; }
+function bookingPOs(b){ return [...new Set((b.orderIds||[]).map(id=>DB.orders[id]?.po).filter(Boolean))]; }
 function sizeKeysOf(o){ return Object.keys(o.sizes||{}).filter(k=>(+o.sizes[k]||0)>0).sort((a,b)=>sizeOrder(a)-sizeOrder(b)); }
 function isKids(o){ return Object.keys(o.sizes||{}).some(k=>/^\d+Y$/.test(k)) || /\b(BOYS?|GIRLS?|KIDS?|INFANTS?|TODDLER|AGE)\b/i.test(o.desc||''); }
 function sizeLabel(o, k){
@@ -2101,19 +2147,21 @@ function calcBook(b, l){
   return Math.ceil(q*(p||1)*(1+(+b.extra||0)/100));
 }
 function createBooking(style, acc, orderIds, accLabel){
-  const name = accLabel || accName(acc); const memo = bookMemo(acc); const carton = isCartonAcc(acc,name);
+  const name = accLabel || accName(acc); const memo = bookMemo(acc); const format = defaultFormat(acc, name); const carton = format==='carton';
   const ff = orderIds.map(id=>DB.orders[id]?.ff).filter(Boolean).sort()[0]||'';
   const b = {id:'bk'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), acc, accName:name, style, orderIds:[...orderIds], status:'draft', created:new Date().toISOString(),
     createdBy:ME?.username||'', bookingNo:'', bookingDate:todayISO(), due: ff?addDays(ff,-BK_LEAD):'',
-    title: memo.title || (carton ? 'CARTON BOOKING FORMAT' : name.toUpperCase()+' BOOKING FORMAT'),
+    format, title: memo.title || (carton ? 'CARTON BOOKING FORMAT' : name+' work order'),
     supplierName:memo.supplierName||'', supplierCode:memo.supplierCode||'', remarks:memo.remarks||'',
     extra: memo.extra!=null ? memo.extra : (carton?1:3), defItem:'', defDesc:'', defPer:''};
-  b.lines = buildLines(b); DB.bookings[b.id]=b; return b;
+  if(carton) b.lines = buildLines(b); else { initLetter(b); b.prefilled = prefillFromRecords(b); }
+  DB.bookings[b.id]=b; return b;
 }
 function makeDraft(style, acc){
   const g = bookingsDue().find(x=>x.style===style && x.acc===acc); if(!g) return;
   const b = createBooking(style, acc, g.orders.map(o=>o.id)); save(); logChange(`Booking form draft: ${b.accName} for ${style} (${g.orders.length} PO lines)`);
   BK.open=b.id; render(); window.scrollTo(0,0);
+  if(b.prefilled) toast(`${b.prefilled} boxes filled from your last ${b.accName} booking for ${style} — please check them`);
 }
 function makeAllDrafts(){
   const list = bkDueShown(); if(!list.length) return;
@@ -2123,7 +2171,7 @@ function makeAllDrafts(){
 function bkDueShown(){ const q=BK.q.toLowerCase(); return bookingsDue().filter(g=>(!BK.acc||g.acc===BK.acc) && (!q||g.style.toLowerCase().includes(q)) && (BK.win==='all' || g.days<=+BK.win)); }
 
 function vBookings(){
-  if(BK.open && DB.bookings[BK.open]) return bookingEditor(DB.bookings[BK.open]);
+  if(BK.open && DB.bookings[BK.open]){ const b=DB.bookings[BK.open]; fixFormat(b); return b.format==='carton' ? bookingEditor(b) : letterEditor(b); }
   BK.open=null;
   return `<h2>Booking forms</h2><p class="sub">Accessory booking sheets for your suppliers. Book every style + PO ${BK_LEAD} days before its FF date. PO details fill in by themselves; type the rest, then export to Excel or PDF.</p>
   <div class="row" style="margin-bottom:12px"><input type="search" placeholder="Search style, booking no., supplier…" value="${esc(BK.q)}" oninput="BK.q=this.value;refreshBK()">
@@ -2147,8 +2195,9 @@ function bkBody(){
   <div class="card"><h3>Booking forms (${forms.length})</h3>
     ${forms.length?`<div class="tablewrap"><table><thead><tr><th>Status</th><th>Booking no.</th><th>Accessory</th><th>Style</th><th>POs</th><th>Booking date</th><th>Book by</th><th>Supplier</th><th class="num">Booking qty</th><th></th></tr></thead><tbody>
     ${forms.map(b=>`<tr class="click" onclick="BK.open='${b.id}';render();window.scrollTo(0,0)"><td><span class="chip ${b.status==='sent'?'booked':'pending'}">${b.status==='sent'?'Sent':'Draft'}</span></td><td>${esc(b.bookingNo||'—')}</td><td>${esc(b.accName)}</td><td><b>${esc(b.style)}</b></td>
-      <td class="small">${esc(bookingPOs(b).join(', '))}</td><td>${showDate(b.bookingDate)}</td><td>${showDate(b.due)}</td><td>${esc(b.supplierName)}</td><td class="num">${fmt(b.lines.reduce((t,l)=>t+(+calcBook(b,l)||0),0))}</td>
-      <td><a href="javascript:void 0">Open</a></td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No booking forms yet. Use "Make draft" above or "+ New booking form".</p>'}</div>`;
+      <td class="small">${esc(bookingPOs(b).join(', '))}</td><td>${showDate(b.bookingDate)}</td><td>${showDate(b.due)}</td><td>${esc(b.supplierName)}</td><td class="num">${fmt(bookingTotal(b))}</td>
+      <td><a href="javascript:void 0">Open</a></td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No booking forms yet. Use "Make draft" above or "+ New booking form".</p>'}</div>
+  ${bkLetterCard()}`;
 }
 
 // ---- new form: pick style, accessory and POs
@@ -2177,6 +2226,7 @@ function bkCreate(){
   if(acc==='other'){ label=String(c.other||'').trim(); if(!label) return alert('Type the item name.'); acc='x:'+label; }
   const b=createBooking(c.style, acc, c.ids, label); save(); logChange(`Booking form draft: ${b.accName} for ${c.style}`);
   BK.create=null; BK.open=b.id; render(); window.scrollTo(0,0);
+  if(b.prefilled) toast(`${b.prefilled} boxes filled from your last ${b.accName} booking for ${b.style} — please check them`);
 }
 
 // ---- editor
@@ -2193,6 +2243,7 @@ function bookingEditor(b){
     ${ed?(b.status==='sent'?`<button class="btn" onclick="bkStatus('${b.id}','draft')">Back to draft</button>`:`<button class="btn primary" onclick="bkStatus('${b.id}','sent')">Mark as sent to supplier</button>`)+`<button class="btn" style="color:var(--red)" onclick="bkDelete('${b.id}')">Delete</button>`:''}</div></div>
   <div class="card"><h3>Booking details</h3>
    <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
+    <label class="small">Format<br>${bkFormatSelect(b)}</label>
     <label class="small">Sheet title<br>${inp('title',b.title,300)}</label>
     <label class="small">Booking no.<br>${inp('bookingNo',b.bookingNo,120,'text','e.g. 7169367')}</label>
     <label class="small">Booking date<br>${inp('bookingDate',b.bookingDate,140,'date')}</label>
@@ -2222,10 +2273,10 @@ function bookingEditor(b){
   </tbody></table></div>
   ${b.lines.some(l=>!l.packId)?'<p class="small muted">Pack ID or line code empty? They come from the PO PDF. Import the PO PDF again once and they fill in by themselves, or type them here.</p>':''}`;
 }
-const BK_MEMO_FIELDS = ['title','supplierName','supplierCode','remarks','extra'];
+const BK_MEMO_FIELDS = ['title','supplierName','supplierCode','remarks','extra','attn','typeLine','pct','basis'];
 function bkSet(id, f, v){
   const b=DB.bookings[id]; if(!b) return;
-  b[f] = f==='extra' ? (v===''?0:+v) : v;
+  b[f] = (f==='extra'||f==='pct') ? (v===''?0:+v) : v;
   if(f==='bookingDate' && b.status==='sent') b.lines.forEach(l=>{ const o=DB.orders[l.orderId]; const a=o?.acc?.[b.acc]; if(a && a.date!==v) a.date=v; });
   if(BK_MEMO_FIELDS.includes(f)) bookMemo(b.acc)[f]=b[f];
   b.updated=new Date().toISOString(); save(); render();
@@ -2257,6 +2308,7 @@ function bkDown(id, i){
 function bkTogglePO(id, oid, on){
   const b=DB.bookings[id]; if(!b) return;
   b.orderIds=b.orderIds.filter(x=>x!==oid); if(on) b.orderIds.push(oid);
+  if(b.format && b.format!=='carton'){ const ff0=b.orderIds.map(x=>DB.orders[x]?.ff).filter(Boolean).sort()[0]||''; b.due=ff0?addDays(ff0,-BK_LEAD):''; save(); render(); return; }
   const keep=b.lines.filter(l=>b.orderIds.includes(l.orderId)); const have=new Set(keep.map(l=>l.orderId));
   const added=buildLines({...b, orderIds:b.orderIds.filter(x=>!have.has(x))});
   const all=[...keep, ...added]; const ffOf=l=>DB.orders[l.orderId]?.ff||'';
@@ -2291,13 +2343,13 @@ function bookingSheet(b){
 }
 function bkFileName(b, ext){ return `${b.accName} booking ${b.style}${b.bookingNo?' '+b.bookingNo:''}.${ext}`.replace(/[\\/:*?"<>|]+/g,'-'); }
 function bkExcel(id){
-  const b=DB.bookings[id]; if(!b) return; const {head,body,tot}=bookingSheet(b);
+  const b=DB.bookings[id]; if(!b) return; if(b.format && b.format!=='carton') return letterExcel(b); const {head,body,tot}=bookingSheet(b);
   const ws=XLSX.utils.aoa_to_sheet([head,...body,tot]);
   ws['!cols']=[34,12,16,14,30,12,11,12,14,9,13,11,11,11,34,26,12,16].map(w=>({wch:w}));
   const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Booking'); XLSX.writeFile(wb, bkFileName(b,'xlsx'));
 }
 function bkPdf(id){
-  const b=DB.bookings[id]; if(!b) return; const {head,body,tot}=bookingSheet(b);
+  const b=DB.bookings[id]; if(!b) return; if(b.format && b.format!=='carton') return letterPdf(b); const {head,body,tot}=bookingSheet(b);
   const w=window.open('', '_blank'); if(!w) return alert('Your browser blocked the new window. Allow pop-ups for this site and try again.');
   const td=v=>`<td>${esc(typeof v==='number'?v.toLocaleString('en-GB'):v)}</td>`;
   w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(bkFileName(b,'pdf'))}</title><style>
@@ -2313,6 +2365,349 @@ function bkPdf(id){
   <div class="foot"><span>Prepared by</span><span>Merchandiser</span><span>Supplier acceptance</span></div>
   ${'<scr'+'ipt>'}window.onload=function(){setTimeout(function(){window.print();},300);};${'</scr'+'ipt>'}</body></html>`);
   w.document.close();
+}
+
+/* ---------- Work-order formats per accessory (from "BOOKING SHEET FOR MATALAN (Y27)") ---------- */
+const BK_LETTER_DEF = {company:'MANAMI FASHIONS LTD',
+  intro:['Our management is very happy to award this following work in favor of your company. Please issue PI in favor of Manami Fashions Ltd.',
+         'Maintaining all the terms & conditions as described below asap for our further information and necessary action.'],
+  terms:['1. Production to commence only after receiving approvals.',
+         '2. Any deviation from the approved sample/comments will not be accepted and financial penalties to the extent of discount or non payment.',
+         '3. Delivery to be made at the factory site on or before as mentioned in the above req. del. Dt.',
+         '4. Payment to be made in Cash/LC upon completion of the order.'],
+  place:'Manami Fashions Ltd, Kabirpur, Ashulia, Savar, Dhaka 1349',
+  signs:['Relevant Merchandiser','Manager of Merchandising','Head of Merchandising','Managing Director']};
+function bkLetter(){ return Object.assign({}, BK_LETTER_DEF, DB.settings.bookLetter||{}); }
+
+const BKP = (r,k) => { const v=r.val(k); return v===''||v==null ? 0 : (+v||0); };
+const bkCeil = x => (x===''||x==null||!isFinite(x)) ? '' : Math.ceil(x - 1e-9);
+const bIn = (h,k,o={}) => ({h,k,t:'in',...o});
+const bBase = (h,k,get,o={}) => ({h,k,t:'base',get,...o});
+const bCalc = (h,k,get,o={}) => ({h,k,t:'calc',get,num:1,...o});
+const BC = {
+  style:  bBase('Style','style',r=>r.style),
+  desc:   bBase('Style Description','desc',r=>r.desc,{w:150}),
+  qty:    bBase('Garments Qty','qty',r=>r.qty,{num:1,sum:1}),
+  colour: bBase('Color-Body','colour',r=>r.colour),
+  pct:    bIn('Booking %','pct',{num:1,w:56,def:(r,b)=>b.pct}),
+  rem:    bIn('Remarks','rem',{w:130,def:(r,b)=>b.remarks||''}),
+  sizes:  {t:'sizes', h:'GARMENTS SIZE & QTY'},
+};
+const sizeTotal = r => Object.keys(r.sizes).reduce((t,k)=>t+(+r.val('s:'+k)||0),0);
+const itemWord = b => String(b.accName||'Item').replace(/\s*\/.*$/,'').replace(/\s+(label|tape)$/i,'');
+
+const BKF = {
+  carton:{name:'Carton — buyer format (one line per PO size)'},
+  length:{name:'Length in yards — elastic, drawcord, cord, tape', rows:'colour', basis:'pcs', pct:5,
+    cols:b=>[BC.style, BC.desc, BC.qty, BC.colour, bIn(`${itemWord(b)} color`,'icol',{def:r=>r.colour}), bIn('Booking Measurement','meas',{mem:1,w:90}),
+      bIn('Actual Cons/CM','cons',{num:1,mem:1,w:64}), BC.pct,
+      bCalc('Booking qty /Yds','bq',r=>bkCeil(BKP(r,'qty')*BKP(r,'cons')/36/2.54*(1+BKP(r,'pct')/100)),{sum:1,main:1,ov:1}),
+      bIn('Price /yds (USD)$','price',{num:1,mem:1,w:64}), bCalc('Total price (USD)$','tot',r=>BKP(r,'bq')*BKP(r,'price'),{sum:1,money:1}), BC.rem]},
+  pieces:{name:'Pieces + booking % — bow, heat seal, tags, back board', rows:'colour', basis:'pcs', pct:3, par:{priceUnit:'Dzn'},
+    cols:b=>[BC.style, bBase('Item','desc',r=>r.desc,{w:150}), BC.qty, BC.colour, bIn(`${itemWord(b)} color / type`,'icol',{mem:1,def:()=>'As per approval'}),
+      bIn('Qty per garment','per',{num:1,w:56,def:()=>1}), BC.pct,
+      bCalc('Booking Qty/pcs','bq',r=>bkCeil(BKP(r,'qty')*BKP(r,'per')*(1+BKP(r,'pct')/100)),{sum:1,main:1,ov:1}),
+      bIn(`Price /${b.par?.priceUnit==='Pcs'?'Pcs':'Dzn'} (USD)$`,'price',{num:1,mem:1,w:64}),
+      bCalc('Total price (USD)$','tot',r=>b.par?.priceUnit==='Pcs' ? BKP(r,'bq')*BKP(r,'price') : BKP(r,'bq')/12*BKP(r,'price'),{sum:1,money:1}), BC.rem]},
+  sizes:{name:'Size-wise pieces — woven/care label, RFID, roundel, price ticket, size heat seal', rows:'colourSizes', basis:'pcs', pct:3,
+    cols:b=>[BC.style, BC.qty, bIn('Code / Artwork','code',{mem:1,w:120}), BC.colour, BC.pct, BC.sizes,
+      bCalc('TOTAL QTY (Pcs)','bq',r=>sizeTotal(r),{sum:1,main:1}), bIn('Price /Dzn (USD)$','price',{num:1,mem:1,w:64}),
+      bCalc('Total price (USD)$','tot',r=>BKP(r,'bq')/12*BKP(r,'price'),{sum:1,money:1}), BC.rem]},
+  zipper:{name:'Zipper — size-wise qty with zipper length per size', rows:'colourSizes', basis:'pcs', pct:3, measRow:true,
+    cols:b=>[BC.style, BC.qty, bBase('Color','colour',r=>r.colour), bIn('Zipper color','icol',{def:r=>r.colour}), BC.pct, BC.sizes,
+      bCalc('TOTAL QTY (Pcs)','bq',r=>sizeTotal(r),{sum:1,main:1}), bIn('Price /Dz (USD)$','price',{num:1,mem:1,w:64}),
+      bCalc('Total price (USD)$','tot',r=>BKP(r,'bq')/12*BKP(r,'price'),{sum:1,money:1}), BC.rem]},
+  thread:{name:'Sewing thread — cones', rows:'colour', basis:'pcs', basisFixed:'pcs', pct:5, par:{cone:4000},
+    cols:b=>[BC.style, bBase('Total order qty/Unit','units',r=>r.units,{num:1,sum:1}), bBase('Pcs per pack','ppp',r=>r.ppp,{num:1}),
+      bBase('Total order qty/ Pcs','qty',r=>r.qty,{num:1,sum:1}), bIn('Thread Color','icol',{def:r=>r.colour}),
+      bIn('Thread Type','ttype',{mem:1,w:140,def:()=>'Spun Polyester (50/2)'}), bIn('Actual Cons/Mtr','cons',{num:1,w:60}), BC.pct,
+      bCalc('Total Booking /Cone','bq',r=>bkCeil(BKP(r,'qty')/(+b.par?.cone||4000)*BKP(r,'cons')*(1+BKP(r,'pct')/100)),{sum:1,main:1,ov:1}),
+      bIn(`Price /Cone/ ${+b.par?.cone||4000} Mtrs (USD)$`,'price',{num:1,mem:1,w:64}), bCalc('Total price (USD)$','tot',r=>BKP(r,'bq')*BKP(r,'price'),{sum:1,money:1}),
+      bIn('Shade No','shade',{w:90,def:(r,b)=>(bookMemo(b.acc).shade||{})[String(r.val('icol')).toUpperCase()]||''}), BC.rem]},
+  button:{name:'Button — pieces and gross (1 GG = 1728)', rows:'colour', basis:'pcs', basisFixed:'pcs', pct:5,
+    cols:b=>[BC.style, bBase('Garmnts Qty PACK','units',r=>r.units,{num:1,sum:1}), bBase('Pcs per pack','ppp',r=>r.ppp,{num:1}),
+      bBase('Garmnts Qty PCS','qty',r=>r.qty,{num:1,sum:1}), bIn('Button Line','line',{mem:1,w:60}), bBase('Body color','colour',r=>r.colour),
+      bIn('Button color','icol',{def:r=>r.colour}), bIn('Buttons per garment','per',{num:1,w:60}), BC.pct,
+      bCalc('Booking Qty/Pcs','bqp',r=>bkCeil(BKP(r,'qty')*BKP(r,'per')*(1+BKP(r,'pct')/100)),{sum:1}),
+      bCalc('Booking qty (GG)','bq',r=>bkCeil(BKP(r,'bqp')/1728),{sum:1,main:1,ov:1}),
+      bIn('Price /GG (USD)$','price',{num:1,mem:1,w:64}), bCalc('Total price (USD)$','tot',r=>BKP(r,'bq')*BKP(r,'price'),{sum:1,money:1}), BC.rem]},
+  hanger:{name:'Hanger & sizer — by size range', rows:'styleSizes', basis:'units', pct:3, par:{split:''},
+    cols:b=>[BC.style, BC.desc, BC.qty, bBase('Size Range','range',r=>r.range), bIn('Hanger Code','hcode',{w:110}), bIn('Extension Code','ecode',{w:100}),
+      bIn('Sizer Code','scode',{mem:1,w:60}), BC.pct,
+      bCalc('Hanger Booking qty/ Pcs','bq',r=>bkCeil(BKP(r,'qty')*(1+BKP(r,'pct')/100)),{sum:1,main:1,ov:1}),
+      bIn('Unit Price /Pcs (USD)$ (Hanger)','hprice',{num:1,w:64}), bCalc('Value (USD)$ Hanger','hval',r=>BKP(r,'bq')*BKP(r,'hprice'),{sum:1,money:1}),
+      BC.sizes, bCalc('Total Sizer Booking qty/ Pcs','sq',r=>sizeTotal(r),{sum:1}),
+      bIn('Unit Price /100 (USD)$ (Sizer)','sprice',{num:1,mem:1,w:64}), bCalc('Value (USD)$ Sizer','sval',r=>BKP(r,'sq')/100*BKP(r,'sprice'),{sum:1,money:1}),
+      bCalc('Total Value (USD)$','tot',r=>BKP(r,'hval')+BKP(r,'sval'),{sum:1,money:1}), BC.rem]},
+  poly:{name:'Poly — solid / ratio packs, with stock', rows:'pack', basis:'units', pct:3,
+    cols:b=>[BC.style, bBase('Type','ptype',r=>r.pack==='RATIO'?'Ratio':'Solid'), bIn('Size','psize',{w:60,def:()=>'ALL'}), BC.qty,
+      bIn('Per poly qty','per',{num:1,w:56,def:r=>r.pack==='RATIO'?'':1}), bCalc('Required Poly qty','req',r=>BKP(r,'per')?bkCeil(BKP(r,'qty')/BKP(r,'per')):'',{sum:1}),
+      BC.pct, bCalc('Required Qty','reqp',r=>r.val('req')===''?'':bkCeil(BKP(r,'req')*(1+BKP(r,'pct')/100)),{sum:1}),
+      bIn('Use from stock','stock',{num:1,w:70}), bCalc('Booking qty','bq',r=>r.val('reqp')===''?'':Math.max(0,BKP(r,'reqp')-BKP(r,'stock')),{sum:1,main:1,ov:1}),
+      bIn('Poly Code','code',{w:110}), bIn('Measurement','meas',{w:90}), bIn('Price /Pcs (USD)$','price',{num:1,mem:1,w:64}),
+      bCalc('Total price (USD)$','tot',r=>BKP(r,'bq')*BKP(r,'price'),{sum:1,money:1}), BC.rem]},
+  interlining:{name:'Interlining — yards and rolls', rows:'colour', basis:'pcs', pct:5, par:{roll:100},
+    cols:b=>[BC.style, BC.qty, BC.colour, bIn('Lining color','icol',{def:()=>'DTM'}), bIn('Actual Cons yds/ DZ','cons',{num:1,w:60}), BC.pct,
+      bCalc('Booking qty /Yds','bq',r=>bkCeil(BKP(r,'qty')/12*BKP(r,'cons')*(1+BKP(r,'pct')/100)),{sum:1,main:1,ov:1}),
+      bCalc('Booking qty /Roll','rolls',r=>bkCeil(BKP(r,'bq')/(+b.par?.roll||100)),{sum:1}),
+      bIn('Price /Yds (USD)$','price',{num:1,mem:1,w:64}), bCalc('Total price (USD)$','tot',r=>BKP(r,'bq')*BKP(r,'price'),{sum:1,money:1}), BC.rem]},
+  gumtape:{name:'Gum tape — cartons and rolls', rows:'style', basis:'units', pct:0,
+    cols:b=>[BC.style, BC.qty, bIn('TYPE','icol',{mem:1,def:()=>'GUM TAPE'}), bIn('Pcs per carton','per',{num:1,w:60}),
+      bCalc('Total Carton qty','ctn',r=>BKP(r,'per')?bkCeil(BKP(r,'qty')/BKP(r,'per')):'',{sum:1}),
+      bIn('Gumtape roll qty','bq',{num:1,w:70,main:1,sum:1}), bIn('Price/Roll USD','price',{num:1,mem:1,w:64}),
+      bCalc('Total Price USD','tot',r=>BKP(r,'bq')*BKP(r,'price'),{sum:1,money:1}), BC.rem]},
+};
+const BK_DEFAULT_FMT = {thread:'thread', care:'sizes', woven:'sizes', elastic:'length', drawcord:'length', herring:'length', button:'button', zipper:'zipper',
+  heatseal:'pieces', hangtag:'sizes', overrider:'pieces', hangerpoly:'pieces', backboard:'pieces', sizesticker:'sizes', roundel:'sizes', hanger:'hanger',
+  barcode:'sizes', poly:'poly', carton:'carton'};
+const BK_BASIS_UNITS = ['hangtag','overrider','hangerpoly','roundel','sizesticker','barcode','hanger','poly','backboard','carton'];
+function defaultFormat(acc, name){
+  const m = DB.settings.bookMemo?.[acc]?.format; if(m && BKF[m]) return m;
+  if(BK_DEFAULT_FMT[acc]) return BK_DEFAULT_FMT[acc];
+  const n = String(name||'');
+  if(/carton/i.test(n)) return 'carton'; if(/thread/i.test(n)) return 'thread'; if(/button/i.test(n)) return 'button'; if(/zip/i.test(n)) return 'zipper';
+  if(/interlin|lining/i.test(n)) return 'interlining'; if(/gum/i.test(n)) return 'gumtape'; if(/poly/i.test(n)) return 'poly'; if(/hanger/i.test(n)) return 'hanger';
+  if(/elastic|cord|tape|herring|piping|binding|ribbon/i.test(n)) return 'length';
+  if(/label|rfid|ticket|roundel|sticker|size/i.test(n)) return 'sizes';
+  return 'pieces';
+}
+function initLetter(b){
+  const F=BKF[b.format]; const memo=bookMemo(b.acc);
+  b.vals = b.vals || {}; b.meas = b.meas || {};
+  b.par = Object.assign({}, F.par||{}, memo.par||{}, b.par||{});
+  if(!b.basis) b.basis = memo.basis || (BK_BASIS_UNITS.includes(b.acc) ? 'units' : F.basis);
+  if(b.pct==null) b.pct = memo.pct!=null ? memo.pct : F.pct;
+  if(!b.title || /BOOKING FORMAT$/.test(b.title)) b.title = (memo.title && !/BOOKING FORMAT$/.test(memo.title)) ? memo.title : `${b.accName} work order`;
+  if(b.typeLine==null) b.typeLine = memo.typeLine || `${b.accName} work order (As per approval)`;
+  if(b.attn==null) b.attn = memo.attn || '';
+  if(b.reqDate==null) b.reqDate = '';
+  if(!b.buyer) b.buyer = DB.orders[b.orderIds[0]]?.buyer ? (String(DB.orders[b.orderIds[0]].buyer).charAt(0)+String(DB.orders[b.orderIds[0]].buyer).slice(1).toLowerCase()) : 'Matalan';
+}
+// Fill empty boxes of a new booking form (consumption, measurement, price, shade, codes, supplier)
+// from the most recent booking of the same style + item on the Bookings & store page.
+function prefillFromRecords(b){
+  const nm=String(b.accName||'').toLowerCase();
+  const recs=Object.values(DB.accBook||{}).filter(r=>r.item===b.acc || String(r.itemName||'').toLowerCase()===nm);
+  if(!recs.length) return 0;
+  const keys=new Set(bkCols(b).filter(c=>c.t==='in').map(c=>c.k)); let n=0; b.vals=b.vals||{};
+  bkRows(b).forEach(row=>{
+    const same=recs.filter(r=>r.style && styleList(r.style).some(s=>s===normStyle(row.style)||(coreStyle(s)===coreStyle(row.style)&&coreStyle(s).length>=4)));
+    if(!same.length) return;
+    const col=String(row.colour||'').toUpperCase();
+    const byCol=same.filter(r=>(r.colour && colourMatch(r.colour,row.colour)) || (col && String(r.itemColour||'').toUpperCase().includes(col)));
+    const best=(byCol.length?byCol:same).slice().sort((a,c)=>(c.bookingDate||'').localeCompare(a.bookingDate||''))[0];
+    const v=b.vals[row.key]=b.vals[row.key]||{};
+    const set=(k,val)=>{ if(keys.has(k) && val!=null && val!=='' && (v[k]===undefined||v[k]==='')){ v[k]=val; n++; } };
+    const ic=String(best.itemColour||'').split(' · ').map(x=>x.trim()).filter(Boolean);
+    set('cons', num(best.cons)||''); set('price', best.price||''); set('meas', best.measure||'');
+    set('shade', ic.find(x=>/^BT-/i.test(x))||'');
+    if(b.format==='thread') set('ttype', String(best.type||'').split(' · ')[0]);
+    if(b.format==='sizes'||b.format==='poly') set('code', ic.find(x=>/\*|MLN|POLY/i.test(x))||'');
+    if(b.format==='button') set('line', ic.find(x=>/^\d+L$/i.test(x))||'');
+    if(!b.supplierName && best.supplier){ b.supplierName=best.supplier; n++; }
+  });
+  return n;
+}
+function fixFormat(b){
+  if(!b.format) b.format = isCartonAcc(b.acc,b.accName) && b.lines?.length ? 'carton' : defaultFormat(b.acc,b.accName);
+  if(b.format==='carton'){ if(!b.lines) b.lines=buildLines(b); } else initLetter(b);
+}
+function bkCols(b){ return BKF[b.format].cols(b); }
+function bkRows(b){
+  const F=BKF[b.format]; const basis=F.basisFixed||b.basis||F.basis||'pcs'; const cols=bkCols(b);
+  const map={}; cols.forEach(c=>{ if(c.k) map[c.k]=c; });
+  const groups={}, order=[];
+  (b.orderIds||[]).map(id=>DB.orders[id]).filter(Boolean).sort((a,c)=>(a.ff||'').localeCompare(c.ff||'')||a.po.localeCompare(c.po)).forEach(o=>{
+    const key = (F.rows==='colour'||F.rows==='colourSizes') ? o.style+'|'+String(o.colour||'').toUpperCase() : F.rows==='pack' ? o.style+'|'+(o.pack||'SOLID') : o.style;
+    let g=groups[key]; if(!g){ g=groups[key]={key, style:o.style, desc:o.desc||'', colours:new Set(), pack:o.pack||'SOLID', pos:[], units:0, pcs:0, sizes:{}, labels:{}}; order.push(key); }
+    g.colours.add(o.colour); g.pos.push(o.po); g.units+=+o.units||0; g.pcs+=(+o.pcs)||((+o.units||0)*(o.pcsPerPack||1));
+    const f = basis==='pcs' ? (o.pcsPerPack||1) : 1;
+    Object.entries(o.sizes||{}).forEach(([k,v])=>{ if(!(+v)) return; g.sizes[k]=(g.sizes[k]||0)+(+v)*f; if(!g.labels[k]) g.labels[k]=sizeLabel(o,k); });
+  });
+  let rows = order.map(k=>groups[k]);
+  rows.forEach(g=>{ g.colour=[...g.colours].join(' / '); delete g.colours; g.qty = basis==='pcs'?g.pcs:g.units; g.ppp = g.units ? Math.round(g.pcs/g.units*100)/100 : 1; });
+  if(F.rows==='styleSizes'){
+    const sp = b.par?.split; const out=[];
+    rows.forEach(g=>{ const ks=Object.keys(g.sizes).sort((a,c)=>sizeOrder(a)-sizeOrder(c));
+      const parts = sp && ks.some(k=>sizeOrder(k)<sizeOrder(sp)) && ks.some(k=>sizeOrder(k)>=sizeOrder(sp)) ? [ks.filter(k=>sizeOrder(k)<sizeOrder(sp)), ks.filter(k=>sizeOrder(k)>=sizeOrder(sp))] : [ks];
+      parts.forEach((p,i)=>{ const s={}; p.forEach(k=>s[k]=g.sizes[k]);
+        out.push({...g, key: parts.length>1 ? g.key+'|'+(i?'b':'a') : g.key, sizes:s, qty:p.reduce((t,k)=>t+s[k],0),
+          range: p.length ? (p.length>1 ? `${g.labels[p[0]]} – ${g.labels[p.at(-1)]}` : g.labels[p[0]]) : ''}); }); });
+    rows = out;
+  }
+  rows.forEach(r=>{ r.vals = (b.vals||{})[r.key] || {}; r.val = k => bkVal(map,b,r,k); });
+  return rows;
+}
+function bkVal(map,b,r,k){
+  if(k.startsWith('s:')){ const v=r.vals[k]; if(v!==undefined && v!=='') return +v; const q=r.sizes[k.slice(2)]||0; return q ? bkCeil(q*(1+BKP(r,'pct')/100)) : ''; }
+  const c=map[k]; if(!c) return r[k]??'';
+  if(c.t==='base') return c.get(r,b);
+  if(c.t==='in'){ const v=r.vals[k]; if(v!==undefined && v!=='') return c.num ? +v : v; return c.def ? c.def(r,b) : (c.mem ? (bookMemo(b.acc)[k]??'') : ''); }
+  const v=r.vals[k+'!']; if(c.ov && v!==undefined && v!=='') return +v;
+  const x=c.get(r,b); return (x===''||x==null||(typeof x==='number'&&!isFinite(x))) ? '' : x;
+}
+function bkSizeKeys(rows){ const s=new Set(); rows.forEach(r=>Object.keys(r.sizes).forEach(k=>s.add(k))); return [...s].sort((a,b)=>sizeOrder(a)-sizeOrder(b)); }
+function bkSizeLabel(rows,k){ for(const r of rows) if(r.labels[k]) return r.labels[k]; return k; }
+function bookingTotal(b){
+  if(!b.format || b.format==='carton') return (b.lines||[]).reduce((t,l)=>t+(+calcBook(b,l)||0),0);
+  const main=bkCols(b).find(c=>c.main); if(!main) return 0;
+  return bkRows(b).reduce((t,r)=>t+(+r.val(main.k)||0),0);
+}
+const bkNum = (v,c) => (typeof v==='number' && Object.is(v,-0)) ? 0 : v===''||v==null ? '' : (c&&c.money) ? (+v).toFixed(2) : (typeof v==='number' ? (Number.isInteger(v)?v.toLocaleString('en-GB'):(+v.toFixed(Math.abs(v)<1?4:2)).toLocaleString('en-GB',{maximumFractionDigits:4})) : v);
+function bkFormatSelect(b){
+  return `<select ${canEdit()?'':'disabled'} onchange="bkFormat('${b.id}',this.value)">${Object.entries(BKF).map(([k,f])=>`<option value="${k}" ${b.format===k?'selected':''}>${esc(f.name)}</option>`).join('')}</select>`;
+}
+function bkFormat(id, f){
+  const b=DB.bookings[id]; if(!b||!BKF[f]) return; b.format=f; bookMemo(b.acc).format=f;
+  if(f==='carton'){ if(!b.lines?.length) b.lines=buildLines(b); } else initLetter(b);
+  save(); render();
+}
+
+// ---- editor for work-order formats
+function letterEditor(b){
+  const F=BKF[b.format]; const ed=canEdit(); const dis=ed?'':'disabled';
+  const cols=bkCols(b), rows=bkRows(b), sks=bkSizeKeys(rows);
+  const inp=(f,v,w,type='text',ph='')=>`<input type="${type}" value="${esc(v??'')}" placeholder="${esc(ph)}" style="width:${w}px" ${dis} onchange="bkSet('${b.id}','${f}',this.value)">`;
+  const par=(k,v,w,type='text',ph='')=>`<input type="${type}" value="${esc(v??'')}" placeholder="${esc(ph)}" style="width:${w}px" ${dis} onchange="bkPar('${b.id}','${k}',this.value)">`;
+  const ords=Object.values(DB.orders).filter(o=>o.style===b.style && o.status!=='cancelled').sort((a,c)=>(a.ff||'').localeCompare(c.ff||'')||a.po.localeCompare(c.po));
+  const head = cols.map(c=>c.t==='sizes' ? sks.map(k=>`<th class="num">${esc(bkSizeLabel(rows,k))}</th>`).join('') : `<th${c.num?' class="num"':''}>${esc(c.h)}</th>`).join('') + (ed?'<th></th>':'');
+  const measRow = F.measRow ? `<tr class="measrow">${cols.map(c=>c.t==='sizes' ? sks.map(k=>`<td><input type="text" value="${esc(b.meas?.[k]??'')}" placeholder="cm" style="width:54px" ${dis} onchange="bkMeas('${b.id}','${k}',this.value)"></td>`).join('') : `<td class="small muted">${c.k==='style'?'Zipper length →':''}</td>`).join('')}${ed?'<td></td>':''}</tr>` : '';
+  const cell=(r,c,i)=>{
+    if(c.t==='sizes') return sks.map(k=>{ const v=r.val('s:'+k); const own=r.vals['s:'+k]!==undefined&&r.vals['s:'+k]!==''; if(!r.sizes[k] && !own) return '<td></td>';
+      return `<td><input type="number" value="${esc(v)}" style="width:62px;text-align:right;${own?'background:#fff6d6':''}" title="Garments ${fmt(r.sizes[k]||0)} + booking %${own?' — typed by hand, clear to calculate again':''}" ${dis} onchange="bkV('${b.id}',${i},'s:${k}',this.value)"></td>`; }).join('');
+    const v=r.val(c.k);
+    if(c.t==='base') return `<td${c.num?' class="num"':''}${c.w?` style="white-space:normal;min-width:${c.w}px"`:''}>${esc(c.num?bkNum(v,c):v)}</td>`;
+    if(c.t==='in') return `<td><input type="${c.num?'number':'text'}" ${c.num?'step="any"':''} value="${esc(v)}" style="width:${c.w||100}px${c.num?';text-align:right':''}" ${dis} onchange="bkV('${b.id}',${i},'${c.k}',this.value)"></td>`;
+    if(c.ov){ const own=r.vals[c.k+'!']!==undefined&&r.vals[c.k+'!']!==''; return `<td><input type="number" step="any" value="${esc(v)}" style="width:80px;text-align:right;font-weight:600;${own?'background:#fff6d6':''}" title="${own?'Typed by hand — clear it to calculate again':'Calculated — type to change'}" ${dis} onchange="bkV('${b.id}',${i},'${c.k}!',this.value)"></td>`; }
+    return `<td class="num"${c.main?' style="font-weight:600"':''}>${esc(bkNum(v,c))}</td>`;
+  };
+  const tot = cols.map(c=>{
+    if(c.t==='sizes') return sks.map(k=>`<td class="num">${fmt(rows.reduce((t,r)=>t+(+r.val('s:'+k)||0),0))}</td>`).join('');
+    if(c.k==='style') return '<td>TOTAL</td>';
+    if(!c.sum) return '<td></td>';
+    const s=rows.reduce((t,r)=>t+(+r.val(c.k)||0),0); return `<td class="num">${esc(bkNum(c.money?s:Math.round(s*100)/100,c))}</td>`;
+  }).join('') + (ed?'<td></td>':'');
+  return `<p class="noprint"><a href="javascript:void 0" onclick="BK.open=null;BK.editPO=false;render()">← All booking forms</a></p>
+  <div class="row" style="justify-content:space-between;align-items:flex-start"><div><h2 style="margin-bottom:2px">${esc(b.accName)} work order · ${esc(b.style)}</h2>
+    <p class="sub" style="margin:0"><span class="chip ${b.status==='sent'?'booked':'pending'}">${b.status==='sent'?'Sent to supplier '+showDate(b.sentDate):'Draft'}</span> · Book by ${showDate(b.due)||'—'} ${b.due?bkDays(daysBetween(todayISO(),b.due)):''} · POs ${esc(bookingPOs(b).join(', '))}</p></div>
+    <div class="row"><button class="btn" onclick="bkExcel('${b.id}')">Export Excel</button><button class="btn" onclick="bkPdf('${b.id}')">Export PDF</button>
+    ${ed?(b.status==='sent'?`<button class="btn" onclick="bkStatus('${b.id}','draft')">Back to draft</button>`:`<button class="btn primary" onclick="bkStatus('${b.id}','sent')">Mark as sent to supplier</button>`)+`<button class="btn" style="color:var(--red)" onclick="bkDelete('${b.id}')">Delete</button>`:''}</div></div>
+  <div class="card"><h3>Work order details</h3>
+   <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
+    <label class="small">Format<br>${bkFormatSelect(b)}</label>
+    ${F.basisFixed?'':`<label class="small">Garments qty counted in<br><select ${dis} onchange="bkSet('${b.id}','basis',this.value)"><option value="pcs" ${b.basis==='pcs'?'selected':''}>Pieces (pcs)</option><option value="units" ${b.basis==='units'?'selected':''}>Packs (units)</option></select></label>`}
+    <label class="small">Title<br>${inp('title',b.title,220)}</label>
+    <label class="small">To (supplier)<br>${inp('supplierName',b.supplierName,200)}</label>
+    <label class="small">Dear<br>${inp('attn',b.attn,140,'text','e.g. Mr. Rahim')}</label>
+    <label class="small">Date<br>${inp('bookingDate',b.bookingDate,140,'date')}</label>
+    <label class="small">Require del. date<br>${inp('reqDate',b.reqDate,140,'date')}</label>
+    <label class="small">Buyer<br>${inp('buyer',b.buyer,100)}</label>
+    <label class="small">Booking / SO no.<br>${inp('bookingNo',b.bookingNo,110)}</label>
+   </div>
+   <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end;margin-top:10px">
+    <label class="small">Type / subject line<br>${inp('typeLine',b.typeLine,420,'text','e.g. 1. CM DTM drawcord (As per approval)')}</label>
+    <label class="small">Booking % (all lines)<br>${inp('pct',b.pct,70,'number')}</label>
+    ${b.format==='thread'?`<label class="small">Metres per cone<br>${par('cone',b.par.cone,80,'number')}</label>`:''}
+    ${b.format==='interlining'?`<label class="small">Yards per roll<br>${par('roll',b.par.roll,80,'number')}</label>`:''}
+    ${b.format==='pieces'?`<label class="small">Price per<br><select ${dis} onchange="bkPar('${b.id}','priceUnit',this.value)"><option ${b.par.priceUnit!=='Pcs'?'selected':''} value="Dzn">Dozen</option><option ${b.par.priceUnit==='Pcs'?'selected':''} value="Pcs">Piece</option></select></label>`:''}
+    ${b.format==='hanger'?`<label class="small">Second hanger from size<br><select ${dis} onchange="bkPar('${b.id}','split',this.value)"><option value="">One hanger for all sizes</option>${bkSizeKeys(bkRows({...b,par:{...b.par,split:''}})).slice(1).map(k=>`<option value="${esc(k)}" ${b.par.split===k?'selected':''}>${esc(k)}</option>`).join('')}</select></label>`:''}
+    <label class="small">Remarks (all lines)<br>${inp('remarks',b.remarks,160)}</label>
+   </div></div>
+  ${ed?`<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">POs in this work order</h3><button class="btn" onclick="BK.editPO=!BK.editPO;render()">${BK.editPO?'Close':'Change POs'}</button></div>
+    ${BK.editPO?`<div class="row" style="flex-wrap:wrap;gap:6px 16px;margin-top:10px">${ords.map(o=>`<label class="small" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" class="rw" style="pointer-events:auto" ${b.orderIds.includes(o.id)?'checked':''} onchange="bkTogglePO('${b.id}','${esc(o.id)}',this.checked)"> ${esc(o.po)} · ${esc(o.colour)} · FF ${showDate(o.ff)||'—'}</label>`).join('')}</div>`:''}</div>`:''}
+  <div class="tablewrap" style="max-height:none"><table class="bktable"><thead><tr>${head}</tr>${measRow}</thead><tbody>
+  ${rows.map((r,i)=>`<tr>${cols.map(c=>cell(r,c,i)).join('')}${ed?`<td style="white-space:nowrap"><button class="btn" style="padding:3px 8px" title="Copy the typed values of this line to every line below" onclick="bkVDown('${b.id}',${i})">Copy ↓</button></td>`:''}</tr>`).join('')}
+  <tr style="font-weight:700;background:#f6f7fb">${tot}</tr></tbody></table></div>
+  <p class="small muted">White boxes are yours to type; bold numbers are calculated (type over them to change; yellow = typed by hand, clear it to calculate again). Values you type for price, code and type are remembered for the next ${esc(b.accName)} work order.</p>`;
+}
+function bkRowKey(b,i){ return bkRows(b)[i]?.key; }
+function bkV(id, i, k, v){
+  const b=DB.bookings[id]; if(!b) return; const key=bkRowKey(b,i); if(!key) return;
+  b.vals=b.vals||{}; const rv=b.vals[key]=b.vals[key]||{};
+  v=String(v).trim(); if(v==='') delete rv[k]; else rv[k]=v;
+  const c=bkCols(b).find(x=>x.k===k); const memo=bookMemo(b.acc);
+  if(c && c.mem && v!=='') memo[k]=c.num?+v:v;
+  if(k==='shade' && v){ memo.shade=memo.shade||{}; const r=bkRows(b)[i]; memo.shade[String(r.val('icol')).toUpperCase()]=v; }
+  b.updated=new Date().toISOString(); save(); render();
+}
+function bkVDown(id, i){
+  const b=DB.bookings[id]; if(!b) return; const rows=bkRows(b); const src=rows[i]; if(!src) return;
+  const keys=bkCols(b).filter(c=>c.t==='in' && !['icol','rem'].includes(c.k)).map(c=>c.k);
+  rows.slice(i+1).forEach(r=>{ const rv=b.vals[r.key]=b.vals[r.key]||{}; keys.forEach(k=>{ if(src.vals[k]!==undefined) rv[k]=src.vals[k]; else delete rv[k]; }); });
+  save(); render(); toast(`Copied to ${rows.length-i-1} lines below`);
+}
+function bkPar(id, k, v){ const b=DB.bookings[id]; if(!b) return; b.par=b.par||{}; b.par[k]=v; const m=bookMemo(b.acc); m.par=Object.assign({}, m.par||{}, {[k]:v}); save(); render(); }
+function bkMeas(id, k, v){ const b=DB.bookings[id]; if(!b) return; b.meas=b.meas||{}; b.meas[k]=v.trim(); save(); render(); }
+
+// ---- work-order export (same layout as your Excel work orders)
+function letterSheet(b){
+  const L=bkLetter(); const cols=bkCols(b), rows=bkRows(b), sks=bkSizeKeys(rows); const F=BKF[b.format];
+  const head=[], meas=[]; cols.forEach(c=>{ if(c.t==='sizes') sks.forEach(k=>{ head.push(bkSizeLabel(rows,k)); meas.push(b.meas?.[k]||''); }); else { head.push(c.h); meas.push(c.k==='style'?'Zipper length (cm)':''); } });
+  const val=(v,c)=>v===''||v==null?'':(c&&c.money?Math.round(+v*100)/100:(typeof v==='number'?Math.round(v*100)/100:v));
+  const body=rows.map(r=>{ const a=[]; cols.forEach(c=>{ if(c.t==='sizes') sks.forEach(k=>a.push(val(r.val('s:'+k)))); else a.push(val(r.val(c.k),c)); }); return a; });
+  const tot=[]; cols.forEach(c=>{ if(c.t==='sizes') sks.forEach(k=>tot.push(rows.reduce((t,r)=>t+(+r.val('s:'+k)||0),0))); else if(c.k==='style') tot.push('TOTAL'); else tot.push(c.sum?val(rows.reduce((t,r)=>t+(+r.val(c.k)||0),0),c):''); });
+  return {L, head, meas: F.measRow ? meas : null, body, tot};
+}
+function letterExcel(b){
+  const {L,head,meas,body,tot}=letterSheet(b); const n=head.length; const A=[];
+  A.push([L.company]); A.push([b.title||'']); A.push([]);
+  A.push(['TO', b.supplierName||'']); A.push(['DATE', showDate(b.bookingDate), '', 'Require Del Date :', b.reqDate?showDate(b.reqDate):'']);
+  A.push(['BUYER', b.buyer||'']); A.push(['TYPE', b.typeLine||'']); if(b.bookingNo) A.push(['Booking / SO no.', b.bookingNo]); A.push([]);
+  A.push([`Dear ${b.attn||'Sir'},`]); L.intro.forEach(t=>A.push([t])); A.push([]);
+  const h0=A.length; A.push(head); if(meas) A.push(meas); body.forEach(r=>A.push(r)); A.push(tot); A.push([]);
+  A.push(['PO numbers: '+bookingPOs(b).join(', ')]); A.push([]);
+  A.push(['Terms and Conditions:']); L.terms.forEach(t=>A.push([t])); A.push([]);
+  A.push(['Delivery place']); A.push([L.place]); A.push([]); A.push(['Thanks & regards']); A.push([]); A.push([]);
+  const sg=[]; L.signs.forEach((s,i)=>{ sg[Math.round(i*(Math.max(n,L.signs.length*2)-1)/Math.max(1,L.signs.length-1))]=s; }); A.push(sg);
+  const ws=XLSX.utils.aoa_to_sheet(A);
+  ws['!merges']=[{s:{r:0,c:0},e:{r:0,c:n-1}},{s:{r:1,c:0},e:{r:1,c:n-1}}];
+  ws['!cols']=head.map((h,i)=>({wch:i===0?16:Math.min(26,Math.max(9,String(h).length*0.8))}));
+  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Work order'); XLSX.writeFile(wb, bkFileName(b,'xlsx'));
+  return h0;
+}
+function letterPdf(b){
+  const {L,head,meas,body,tot}=letterSheet(b);
+  const w=window.open('', '_blank'); if(!w) return alert('Your browser blocked the new window. Allow pop-ups for this site and try again.');
+  const td=v=>`<td>${esc(typeof v==='number'?v.toLocaleString('en-GB'):v)}</td>`;
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(bkFileName(b,'pdf'))}</title><style>
+  @page{size:A4 ${head.length>10?'landscape':'portrait'};margin:10mm} body{font-family:Calibri,Segoe UI,Arial,sans-serif;font-size:11px;color:#111;margin:0}
+  .co{display:flex;align-items:center;justify-content:center;gap:10px} .co img{height:40px} .co b{font-size:20px;letter-spacing:.04em}
+  h1{font-size:15px;text-align:center;margin:4px 0 12px;text-decoration:underline} .meta{display:grid;grid-template-columns:130px 1fr 130px 1fr;gap:3px 8px;margin-bottom:10px}
+  .meta b{font-weight:700} p{margin:3px 0} table{border-collapse:collapse;width:100%;margin:8px 0} th{background:#dfe6f3;font-weight:700;padding:4px 3px;border:1px solid #555;font-size:10px}
+  td{border:1px solid #777;padding:3px;text-align:center;vertical-align:middle;font-size:10.5px} tr.tot td{font-weight:700;background:#f1f1f1} tr.meas td{font-style:italic;background:#fafafa}
+  .signs{display:flex;justify-content:space-between;margin-top:46px} .signs span{border-top:1px solid #333;padding-top:3px;min-width:130px;text-align:center}
+  </style></head><body>
+  <div class="co"><img src="${location.origin}/img/manami-logo.png" alt=""><b>${esc(L.company)}</b></div><h1>${esc(b.title||'')}</h1>
+  <div class="meta"><b>TO</b><span>${esc(b.supplierName||'')}</span><b>Require Del Date</b><span>${esc(b.reqDate?showDate(b.reqDate):'')}</span>
+  <b>DATE</b><span>${esc(showDate(b.bookingDate))}</span><b>${b.bookingNo?'Booking / SO no.':''}</b><span>${esc(b.bookingNo||'')}</span>
+  <b>BUYER</b><span>${esc(b.buyer||'')}</span><b></b><span></span><b>TYPE</b><span style="grid-column:span 3">${esc(b.typeLine||'')}</span></div>
+  <p>Dear ${esc(b.attn||'Sir')},</p>${L.intro.map(t=>`<p>${esc(t)}</p>`).join('')}
+  <table><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join('')}</tr>${meas?`<tr class="meas">${meas.map(td).join('')}</tr>`:''}</thead><tbody>${body.map(r=>`<tr>${r.map(td).join('')}</tr>`).join('')}<tr class="tot">${tot.map(td).join('')}</tr></tbody></table>
+  <p><b>PO numbers:</b> ${esc(bookingPOs(b).join(', '))}</p>
+  <p style="margin-top:10px"><b>Terms and Conditions:</b></p>${L.terms.map(t=>`<p>${esc(t)}</p>`).join('')}
+  <p style="margin-top:10px"><b>Delivery place</b><br>${esc(L.place)}</p><p style="margin-top:10px">Thanks &amp; regards</p>
+  <div class="signs">${L.signs.map(s=>`<span>${esc(s)}</span>`).join('')}</div>
+  ${'<scr'+'ipt>'}window.onload=function(){setTimeout(function(){window.print();},300);};${'</scr'+'ipt>'}</body></html>`);
+  w.document.close();
+}
+// Letter text shared by every work order (Booking forms page → Letter text)
+function bkLetterCard(){
+  const L=bkLetter(); const dis=canEdit()?'':'disabled';
+  return `<details class="card"><summary style="cursor:pointer;font-weight:600">Work order letter text (terms, delivery place, signatures)</summary>
+  <div style="display:grid;gap:10px;margin-top:10px">
+   <label class="small">Company name<br><input style="width:100%" value="${esc(L.company)}" ${dis} onchange="bkLetterSet('company',this.value)"></label>
+   <label class="small">Opening lines (one per line)<br><textarea rows="3" style="width:100%" ${dis} onchange="bkLetterSet('intro',this.value)">${esc(L.intro.join('\n'))}</textarea></label>
+   <label class="small">Terms and conditions (one per line)<br><textarea rows="5" style="width:100%" ${dis} onchange="bkLetterSet('terms',this.value)">${esc(L.terms.join('\n'))}</textarea></label>
+   <label class="small">Delivery place<br><input style="width:100%" value="${esc(L.place)}" ${dis} onchange="bkLetterSet('place',this.value)"></label>
+   <label class="small">Signatures (comma between names)<br><input style="width:100%" value="${esc(L.signs.join(', '))}" ${dis} onchange="bkLetterSet('signs',this.value)"></label>
+  </div></details>`;
+}
+function bkLetterSet(k, v){
+  const cur=Object.assign({}, DB.settings.bookLetter||{});
+  if(k==='intro'||k==='terms') cur[k]=String(v).split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  else if(k==='signs') cur[k]=String(v).split(',').map(s=>s.trim()).filter(Boolean);
+  else cur[k]=String(v).trim();
+  DB.settings.bookLetter=cur; save(); toast('Letter text saved');
 }
 
 /* ================= View: Samples & trims (hidden from the menu; data still feeds Style tasks) ================= */
@@ -2376,6 +2771,7 @@ function vImport(){
     <div class="drop" onclick="$('#fileOS').click()"><b>Order Summary Excel</b>Reads every PO line with FF date, sizes, FOB, accessories booking and in-house status, fabric.</div>
     <div class="drop" onclick="$('#fileTNA').click()"><b>TNA Excel</b>Reads the TNA (samples & trims sent), Test and Ex-factory inspection sheets.</div>
     <div class="drop" onclick="$('#fileFab').click()"><b>Fabric files</b>Your fabric booking sheet (Master sheet / Fleece fabric) and/or the store's Daily Finished Fabrics report. You can pick both at once.</div>
+    <div class="drop" onclick="$('#fileBook').click()" style="border-color:var(--accent)"><b>All Excel files at once (first set-up)</b>Pick every file together: Order Summary, TNA, fabric booking, accessories booking sheet, carton booking, inventory report, stock list, costing sheets. Each sheet goes to the right page; after that you edit everything in the dashboard.</div>
     <div class="drop" onclick="$('#fileBackup').click()"><b>Restore a backup</b>A .json file saved with "Download backup".</div>
   </div>
   <div id="preview">${PENDING?previewHTML():''}</div>
@@ -2387,6 +2783,7 @@ function vImport(){
 }
 function previewHTML(){
   const P=PENDING;
+  if(P.kind==='records') return recPreviewHTML(P);
   if(P.kind==='orders'){
     const L=P.orders; const isNew=o=>!DB.orders[o.id];
     return `<div class="card" style="margin-top:16px;border-color:var(--accent)"><h3>Preview: ${esc(P.title)}</h3>
@@ -2495,6 +2892,7 @@ $('#fileTNA').onchange = async e=>{
   try{ const res=parseTNA(await readWB(f)); hideLoading(); PENDING={kind:'tna', title:f.name, res}; go('import'); }
   catch(err){ hideLoading(); console.error(err); alert(err.message); }
 };
+$('#fileBook').onchange = async e=>{ const fs=[...e.target.files]; e.target.value=''; await readBookingFiles(fs); };
 $('#fileFab').onchange = async e=>{
   const files=[...e.target.files]; e.target.value=''; if(!files.length) return; showLoading('Reading fabric file(s)… large store reports take a few seconds');
   try{
@@ -2528,7 +2926,7 @@ function exportExcel(){
     Object.assign(r,{'Inspection date':o.inspection?.date||'','Inspection result':o.inspection?.result||'', Notes:o.notes||'', 'Why alert':a.reasons.join('; ')}); return r; });
   const ws=XLSX.utils.json_to_sheet(rows); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Orders');
   const tests=Object.values(DB.tests); if(tests.length) XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(tests.map(({id,manual,...s})=>s)),'Tests');
-  const bks=Object.values(DB.bookings||{}); if(bks.length) XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(bks.map(b=>({'Booking no.':b.bookingNo, Accessory:b.accName, Style:b.style, POs:bookingPOs(b).join(', '), 'Booking date':b.bookingDate, 'Book by':b.due, Supplier:b.supplierName, 'Booking qty':b.lines.reduce((t,l)=>t+(+calcBook(b,l)||0),0), Status:b.status==='sent'?'Sent':'Draft'}))),'Booking forms');
+  const bks=Object.values(DB.bookings||{}); if(bks.length) XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(bks.map(b=>({'Booking no.':b.bookingNo, Accessory:b.accName, Style:b.style, POs:bookingPOs(b).join(', '), 'Booking date':b.bookingDate, 'Book by':b.due, Supplier:b.supplierName, 'Booking qty':bookingTotal(b), Status:b.status==='sent'?'Sent':'Draft'}))),'Booking forms');
   XLSX.writeFile(wb,`TNA-dashboard-${todayISO()}.xlsx`);
 }
 
@@ -2562,7 +2960,7 @@ function vAI(){
   const n = aiRows(AI.scope).length;
   const scopeSel = `<select class="rw" style="pointer-events:auto;background:#fff" onchange="AI.scope=this.value;render()">
       ${[['open','All open POs'],['60','FF in the next 60 days'],['all','All POs, including shipped'],...styles.map(s=>['style:'+s,'Style '+s])].map(([v,l])=>`<option value="${esc(v)}" ${AI.scope===v?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
-  return `<h2>AI assistant</h2><p class="sub">Chat with the AI (Google Gemini) about your orders, or let it check your data for mistakes. It only suggests — nothing changes until you press Apply.</p>
+  return `<h2>AI assistant</h2><p class="sub">Chat with the AI about your orders, or let it check your data for mistakes. It only suggests — nothing changes until you press Apply.</p>
   <div class="row" style="margin-bottom:12px"><div class="tabs" style="margin:0"><button class="${AI.tab==='chat'?'on':''}" onclick="AI.tab='chat';render()">Chat</button><button class="${AI.tab==='check'?'on':''}" onclick="AI.tab='check';render()">Check my data</button></div>
     <span class="small muted">Looks at:</span> ${scopeSel} <span class="small muted">${n} PO lines</span></div>
   ${AI.error?`<div class="card" style="border-color:var(--red)">${esc(AI.error)}</div>`:''}
@@ -2680,7 +3078,10 @@ function vSettings(){
     <input type="email" class="rw" id="myEmail" value="${esc(ME?.email||'')}" placeholder="you@example.com" autocomplete="email" style="min-width:260px">
     <button class="btn rw" onclick="saveMyEmail()">Save email</button></div>
     <p class="small muted">With an email saved you can choose "Email me a login link" on the login screen instead of typing a password.</p></div>
-  ${ME?.role==='owner'?`<div class="card"><h3>Users</h3><p class="small muted">Owner: everything, including users. Editor: can change orders and import files. Viewer: can look only, and does not see FOB prices.</p>
+  ${ME?.role==='owner'?`<div class="card"><h3>Buyers</h3><p class="small muted">Each buyer has its own separate orders, fabric, tech packs, bookings and settings. Switch buyer at the top of the menu. Owners see every buyer; give each Editor or Viewer the buyers they work on (below, under Users).</p>
+    <div id="buyerList" class="small">Loading…</div>
+    <div class="row" style="margin-top:10px"><input id="nbName" placeholder="New buyer name (e.g. Next)" onkeydown="if(event.key==='Enter')addBuyer()"><button class="btn primary" onclick="addBuyer()">Add buyer</button></div></div>
+  <div class="card"><h3>Users</h3><p class="small muted">Owner: everything, every buyer, including users. Editor: can change orders and import files for their buyers. Viewer: can look only at their buyers, and does not see FOB prices.</p>
     <div id="userList" class="small">Loading…</div>
     <h3 style="margin-top:14px">Add a user</h3><div class="row">
       <input id="nuName" placeholder="Name (e.g. Rahim)"><input id="nuUser" placeholder="Username (e.g. rahim)" autocapitalize="none">
@@ -2688,8 +3089,9 @@ function vSettings(){
       <input id="nuEmail" type="email" placeholder="Email (for login links)">
       <input id="nuPass" type="password" placeholder="Starting password (8+, optional with email)" autocomplete="new-password">
       <button class="btn primary" onclick="addUser()">Add user</button></div>
+    <div class="row small" style="margin-top:6px"><span class="muted">Buyers for this user:</span> <span id="nuBuyers">${BUYERS.map(b=>`<label class="bchk"><input type="checkbox" value="${esc(b.id)}" ${b.id===BUYER?'checked':''}> ${esc(b.name)}</label>`).join('')}</span><span class="muted">(Owners always see all buyers)</span></div>
     <p class="small muted">With an email, the person can simply use "Email me a login link" — no password needed. Otherwise give them the username and starting password in person.</p></div>`:''}`:''}
-  ${MODE==='local'||ME?.role==='owner'?`<div class="card"><h3>Danger zone</h3><button class="btn danger" onclick="if(confirm('Delete ALL order, sample, test and fabric data${MODE==='online'?' for every user':' in this browser'}? Download a backup first.')){DB=blankDB();save();go('today')}">Delete all data</button></div>`:''}`;
+  ${MODE==='local'||ME?.role==='owner'?`<div class="card"><h3>Danger zone</h3><button class="btn danger" onclick="if(confirm('Delete ALL order, sample, test and fabric data${MODE==='online'?' of buyer '+esc((BUYERS.find(b=>b.id===BUYER)||{}).name||'')+' for every user':' in this browser'}? Other buyers are not touched. Download a backup first.')){DB=blankDB();save();go('today')}">Delete all data${MODE==='online'?' of '+esc((BUYERS.find(b=>b.id===BUYER)||{}).name||'this buyer'):''}</button></div>`:''}`;
 }
 async function saveMyEmail(){
   try{ const r = await api('/api/auth',{body:{action:'email', email:$('#myEmail').value}}); ME.email = r.email; toast(r.email?'Email saved':'Email removed'); }
@@ -2701,22 +3103,513 @@ async function changePw(){
 }
 async function loadUsers(){
   const el=$('#userList'); if(!el) return;
-  try{ const {users} = await api('/api/users');
-    el.innerHTML = `<table><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Last login</th><th></th></tr></thead><tbody>${users.map(u=>`<tr>
+  try{ const {users, buyers} = await api('/api/users'); ALL_BUYERS = buyers || [];
+    renderBuyerList(users);
+    el.innerHTML = `<table><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Buyers</th><th>Last login</th><th></th></tr></thead><tbody>${users.map(u=>`<tr>
       <td>${esc(u.name)}${u.disabled?' <span class="chip grey">disabled</span>':''}</td><td>${esc(u.username)}</td>
       <td><input type="email" value="${esc(u.email||'')}" placeholder="add email" style="min-width:180px" onchange="userAct('update','${esc(u.username)}',{email:this.value})"></td>
-      <td><select onchange="userAct('update','${esc(u.username)}',{role:this.value})" ${u.username===ME.username?'disabled':''}>${['owner','editor','viewer'].map(r=>`<option ${u.role===r?'selected':''}>${r}</option>`).join('')}</select></td>
+      <td><select onchange="userAct('update','${esc(u.username)}',{role:this.value, ...(this.value!=='owner'&&'${u.role}'==='owner'?{buyers:[BUYER]}:{})})" ${u.username===ME.username?'disabled':''}>${['owner','editor','viewer'].map(r=>`<option ${u.role===r?'selected':''}>${r}</option>`).join('')}</select></td>
+      <td>${u.role==='owner'?'<span class="muted">All buyers</span>':ALL_BUYERS.map(b=>`<label class="bchk"><input type="checkbox" value="${esc(b.id)}" ${u.buyers.includes(b.id)?'checked':''} onchange="setUserBuyers('${esc(u.username)}', this)"> ${esc(b.name)}</label>`).join('')}${u.role!=='owner'&&!u.buyers.length?' <span class="chip red">no buyer</span>':''}</td>
       <td>${u.lastLogin?new Date(u.lastLogin).toLocaleString('en-GB'):'never'}</td>
       <td>${u.username===ME.username?'<span class="muted">you</span>':`<button class="btn" onclick="const p=prompt('New password for ${esc(u.username)} (8+ characters)');if(p)userAct('update','${esc(u.username)}',{password:p})">Reset password</button>
         <button class="btn" onclick="userAct('update','${esc(u.username)}',{disabled:${!u.disabled}})">${u.disabled?'Enable':'Disable'}</button>
         <button class="btn danger" onclick="if(confirm('Delete user ${esc(u.username)}?'))userAct('delete','${esc(u.username)}')">Delete</button>`}</td></tr>`).join('')}</tbody></table>`;
   }catch(e){ el.textContent = e.message; }
 }
+let ALL_BUYERS = [];
+function setUserBuyers(username, box){
+  const ids = [...box.closest('td').querySelectorAll('input:checked')].map(x=>x.value);
+  if(!ids.length){ box.checked = true; return alert('A user needs at least one buyer. To stop a login, use Disable.'); }
+  userAct('update', username, {buyers:ids});
+}
+function renderBuyerList(users){
+  const el=$('#buyerList'); if(!el) return;
+  el.innerHTML = `<table><thead><tr><th>Buyer</th><th>Users</th><th></th></tr></thead><tbody>${ALL_BUYERS.map(b=>{
+    const us = users.filter(u=>u.role!=='owner' && u.buyers.includes(b.id));
+    return `<tr><td><b>${esc(b.name)}</b>${b.id===BUYER?' <span class="chip green">open now</span>':''}<br><span class="muted">${esc(b.id)}</span></td>
+      <td>${us.length?us.map(u=>esc(u.name)).join(', '):'<span class="muted">Owners only</span>'}</td>
+      <td>${b.id!==BUYER?`<button class="btn" onclick="switchBuyer('${esc(b.id)}')">Open</button> `:''}<button class="btn" onclick="renameBuyer('${esc(b.id)}')">Rename</button>
+        ${ALL_BUYERS.length>1?`<button class="btn danger" onclick="deleteBuyer('${esc(b.id)}')">Delete</button>`:''}</td></tr>`; }).join('')}</tbody></table>`;
+}
+async function buyerAct(body, msg){
+  try{ const r = await api('/api/buyers',{body}); const l = await api('/api/buyers'); BUYERS = l.buyers||BUYERS; toast(msg); renderNav(); loadUsers(); return r; }
+  catch(e){ alert(e.message); }
+}
+async function addBuyer(){
+  const name = ($('#nbName').value||'').trim(); if(!name) return alert('Type the buyer name first.');
+  const r = await buyerAct({action:'create', name}, 'Buyer added'); if(r){ $('#nbName').value=''; }
+  if(r && confirm(`Buyer "${name}" is added. Open it now to import its orders?`)) switchBuyer(r.buyer.id);
+}
+function renameBuyer(id){ const b=ALL_BUYERS.find(x=>x.id===id); const name=prompt('New name for buyer '+(b?b.name:id), b?b.name:''); if(name&&name.trim()) buyerAct({action:'rename', id, name}, 'Buyer renamed'); }
+function deleteBuyer(id){ const b=ALL_BUYERS.find(x=>x.id===id); if(confirm(`Delete buyer "${b?b.name:id}"? Only a buyer with no orders or other records can be deleted. Users lose access to it.`)) buyerAct({action:'delete', id}, 'Buyer deleted'); }
 async function userAct(action, username, extra={}){ try{ await api('/api/users',{body:{action, username, ...extra}}); toast('Saved'); loadUsers(); }catch(e){ alert(e.message); loadUsers(); } }
 async function addUser(){
-  try{ await api('/api/users',{body:{action:'create', name:$('#nuName').value, username:$('#nuUser').value, role:$('#nuRole').value, email:$('#nuEmail').value, password:$('#nuPass').value}});
+  const buyers = [...document.querySelectorAll('#nuBuyers input:checked')].map(x=>x.value);
+  if($('#nuRole').value!=='owner' && !buyers.length) return alert('Tick at least one buyer for this user.');
+  try{ await api('/api/users',{body:{action:'create', name:$('#nuName').value, username:$('#nuUser').value, role:$('#nuRole').value, email:$('#nuEmail').value, password:$('#nuPass').value, buyers}});
     ['#nuName','#nuUser','#nuEmail','#nuPass'].forEach(s=>$(s).value=''); toast('User added'); loadUsers(); }
   catch(e){ alert(e.message); }
+}
+
+/* ================= Bookings & store records =================
+   Imported once from the Excel files (accessory work orders, carton work order, inventory report, stock,
+   local fabric booking, yarn PI, label bookings, fabric details, carton sizes, costing sheets).
+   After that every line is edited here. Lines changed on this page are marked "edited" and a later
+   Excel import never overwrites them. */
+const REC_ITEM = [   // sheet name -> accessory (keys match ACC where one exists)
+  [/sewing thread/i,'thread','Sewing thread'], [/elasticeted|elasticated/i,'x:Elasticated tape','Elasticated tape'], [/elastic/i,'elastic','Elastic'],
+  [/draw ?cord|^cord$/i,'drawcord','Drawcord / cord'], [/^bow$/i,'drawcord','Satin bow'], [/herring/i,'herring','Herringbone tape'],
+  [/button/i,'button','Button'], [/zipper/i,'zipper','Zipper'], [/heat ?seal|s logo/i,'heatseal','Heat seal'], [/wov[ea]l|woven/i,'woven','Woven label'],
+  [/price ticket|rfid/i,'hangtag','Price ticket / RFID'], [/roundel/i,'roundel','Roundel & hanger sticker'], [/sewing tag/i,'x:Sewing tag','Sewing tag'],
+  [/plastic tie/i,'x:Plastic tie','Plastic tie'], [/poly/i,'poly','Poly'], [/interlining/i,'x:Interlining','Interlining'], [/gum ?tape/i,'x:Gum tape','Gum tape'],
+  [/tag ?pin/i,'x:Tag pin','Tag pin'], [/rubber/i,'x:Rubber band','Rubber band'],
+];
+const REC_SKIP_SHEETS = /^(booking web|price comparision|price comparison|sheet\d*( \(\d+\))?|summary|summery.*|dropdown.*|packing list due|ex-factory|sample track|accessoris|price ticker.*)$/i;
+const ST4 = ['pending','booked','stock','inhouse'];
+const ST4_LABEL = {pending:'Not booked', booked:'Booked', stock:'From stock', inhouse:'In-house'};
+// Tabs of the "Bookings & store" page. kind = one record per line (KINDS); blob = a list kept in one document (BLOBS)
+const REC_TABS = [
+  {key:'accBook', kind:'accBook', name:'Accessory bookings', hint:'Work orders to accessory suppliers (thread, elastic, drawcord, button, zipper, heat seal, labels, poly…).', cols:[
+    ['itemName','Item','text',130],['style','Style','text',110],['colour','Body colour','text',90],['itemColour','Item colour / code','text',120],['type','Type / spec','text',150],
+    ['supplier','Supplier','text',120],['bookingDate','Booking date','date'],['reqDate','Required date','date'],['status','Status','st4'],['so','S/O / ref','text',90],
+    ['garmentQty','Garment qty','num',80],['cons','Cons','text',60],['pct','Booking %','num',60],['bookingQty','Booking qty','num',90],['unit','Unit','text',50],
+    ['price','Price','num',60,'price'],['total','Total USD','num',80,'price'],['inDate','In-house date','date'],['sizesText','Sizes','text',180],['remarks','Remarks','text',180]]},
+  {key:'cartons', kind:'cartons', name:'Carton bookings', hint:'Carton work order: one line per PO, line code and size.', cols:[
+    ['so','S/O','text',80],['bookingDate','Booking date','date'],['style','Style','text',110],['po','PO','text',90],['ff','FF date','date'],['colour','Colour','text',80],
+    ['lineCode','Line code','text',80],['packId','Pack ID','text',60],['size','Size','text',90],['garmentQty','Garment qty','num',70],['perCarton','Qty / carton','num',60],
+    ['cartons','Cartons','num',60],['itemCode','Item code','text',110],['measure','Carton','text',200],['supplier','Supplier','text',150],['remarks','Remarks','text',110]]},
+  {key:'inventory', kind:'inventory', name:'Store in-house & issue', hint:'Accessories received in the store and issued to production, per style (from the inventory report).', cols:[
+    ['style','Style','text',110],['item','Item','text',200],['po','PO','text',85],['colour','Colour','text',90],['size','Size','text',80],['garmentQty','Garment qty','num',70],
+    ['bookingQty','Booking qty','num',80],['supplier','Supplier','text',110],['inDates','In-house date(s)','text',120],['challan','Challan','text',100],['inQty','Total in-house','num',80],
+    ['balance','In-house balance','num',80],['issueRef','Issue date / C.L / PO','text',140],['issueQty','Total issued','num',75],['inHand','In hand','num',70],['remarks','Remarks','text',140]]},
+  {key:'accStock', blob:'accStock', name:'Stock accessories', hint:'Accessories left in stock from earlier seasons that can be used again.', cols:[
+    ['item','Item','text',120],['style','Style','text',110],['colour','Colour','text',100],['code','Shade / code','text',100],['size','Size / mtr','text',80],['qty','Qty','num',80],['unit','Unit','text',60],['remarks','Remarks','text',140]]},
+  {key:'fabricBook', blob:'fabricBook', name:'Fabric bookings', hint:'Fabric booking lines. These feed the fabric status of every PO line.', cols:[
+    ['style','Style','text',110],['desc','Description','text',150],['colour','Colour','text',80],['part','Part','text',60],['fabrication','Fabrication','text',220],['lot','Lot','text',70],
+    ['bookDate','Booking date','date'],['reqDate','Required date','date'],['garmentQty','Garment pcs','num',80],['cons','Cons / dz','num',60],['booking','Finished qty','num',80],['unit','Unit','text',45],
+    ['greige','Greige qty','num',80],['width','Dia / width','text',80],['supplier','Supplier','text',110],['piNo','PI no','text',90],['piQty','PI qty','num',70],['eta','ETA','date'],['inDate','In-house date','date'],['remarks','Remarks','text',140]]},
+  {key:'yarnPI', blob:'yarnPI', name:'Yarn PI', hint:'Yarn purchase for local knitting: PI, LC, ETD/ETA.', cols:[
+    ['style','Style','text',110],['qtyPcs','Order pcs','num',80],['fabrication','Fabrication','text',200],['yarnType','Yarn','text',120],['count','Count','text',60],['yarnQty','Yarn qty (kg)','num',80],
+    ['price','Price / kg','num',60,'price'],['total','Total USD','num',80,'price'],['supplier','Supplier','text',150],['pi','PI','text',90],['piDate','PI date','date'],['lc','LC no','text',110],['lcDate','LC date','date'],
+    ['etd','ETD','date'],['eta','ETA','date'],['remarks','Remarks','text',140]]},
+  {key:'labels', kind:'labels', name:'Label bookings', hint:'Care label, RFID / price ticket, over rider and inner label bookings.', cols:[
+    ['type','Label','text',120],['style','Style','text',110],['po','PO','text',85],['ff','FF date','date'],['colour','Colour','text',90],['garmentQty','Garment qty','num',75],['orderQty','Booked qty','num',75],
+    ['bookingNo','Booking / order no','text',100],['bookingDate','Booking date','date'],['layout','Layout approval','date'],['reqDate','Required date','date'],['inDate','In-house date','date'],['remarks','Remarks','text',180]]},
+  {key:'fabricDetails', blob:'fabricDetails', name:'Fabric consumption', hint:'Fabric per style and part: fabrication, width and consumption.', cols:[
+    ['style','Style','text',150],['desc','Description','text',170],['part','Part','text',60],['fabrication','Fabrication','text',260],['colour','Colour','text',110],['width','Width','text',70],
+    ['cons','Actual cons','num',70],['bookCons','Booking cons','num',75],['waste','Wastage %','num',65],['price','Price','num',60,'price'],['unit','Unit','text',45]]},
+  {key:'cartonSizes', blob:'cartonSizes', name:'Carton sizes', hint:'Carton measurement and pieces per carton by style and size range.', cols:[
+    ['style','Style','text',120],['l','L','num',55],['w','W','num',55],['h','H','num',55],['perCarton','Pcs / carton','num',70],['sizeRange','Size range','text',130],['remarks','Remarks','text',150]]},
+  {key:'budgets', kind:'budgets', name:'Costing summary', hint:'Budget / cost breakdown per style.', costing:true, cols:[
+    ['style','Style','text',130],['item','Item','text',140],['colour','Colourway','text',100],['costDate','Costing date','date'],['orderQty','Order qty','num',75],['unitName','Unit','text',45],['pcs','Pcs','num',70],
+    ['fob','FOB','num',60],['revenue','Revenue','num',80],['fabricCost','Fabric cost','num',80],['accCost','Accessories','num',80],['embCost','Print / emb','num',75],['commCost','Commercial','num',75],
+    ['testCost','Test','num',60],['totalCost','Total cost','num',80],['cmDz','CM / dz','num',60],['cm','Total CM','num',75],['net','Net earnings','num',75],['smv','SMV','num',50],['remarks','Remarks','text',140]]},
+  {key:'budgetLines', kind:'budgetLines', name:'Costing lines', hint:'Every fabric, trim and cost line of the costing sheets.', costing:true, cols:[
+    ['style','Style','text',130],['section','Section','text',90],['desc','Description','text',220],['supplier','Supplier','text',80],['spec','Count / unit','text',70],['unitPrice','Unit price','num',65],
+    ['cons','Consumption','num',75],['waste','Wastage %','num',60],['qty','Total qty','num',80],['cost','Cost USD','num',80]]},
+];
+const recTab = k => REC_TABS.find(t=>t.key===k);
+let REC = {tab:'accBook', q:'', style:'', page:0, edited:false};
+
+function recRows(t){
+  if(t.kind) return Object.entries(DB[t.kind]||{}).map(([id,r])=>(r.id=r.id||id, r));
+  const L = DB[t.blob] = Array.isArray(DB[t.blob]) ? DB[t.blob] : [];
+  L.forEach((r,i)=>{ if(!r.id) r.id = 'r'+hash(JSON.stringify(r)+i); });
+  return L;
+}
+function recFind(t,id){ return t.kind ? DB[t.kind]?.[id] : (DB[t.blob]||[]).find(r=>r.id===id); }
+function recShown(t){
+  const q=REC.q.trim().toLowerCase(), st=REC.style;
+  return recRows(t).filter(r=>(!st || normStyle(r.style||'').includes(normStyle(st))) && (!REC.edited || r._edited) &&
+    (!q || t.cols.some(([k])=>String(r[k]??'').toLowerCase().includes(q))));
+}
+function recCell(t, r, [k,label,type,w,flag]){
+  const v=r[k]; const id=esc(r.id);
+  if(!canEdit()){ const s = type==='date'?showDate(v):type==='num'?(v==null||v===''?'':fmt2(v)):type==='st4'?(ST4_LABEL[v]||''):v; return `<td class="${type==='num'?'num':''}">${esc(s??'')}</td>`; }
+  const on=`onchange="recSet('${t.key}','${id}','${k}','${type}',this)"`;
+  if(type==='st4') return `<td><select class="cellsel ${v==='stock'?'booked':v||'pending'}" ${on}>${ST4.map(s=>`<option value="${s}" ${v===s?'selected':''}>${ST4_LABEL[s]}</option>`).join('')}</select></td>`;
+  if(type==='date') return `<td><input type="date" value="${esc(toISODate(v)||'')}" ${on}></td>`;
+  if(type==='num') return `<td><input type="number" step="any" value="${v==null||v===''?'':esc(+(+v).toFixed(Math.abs(+v)>=100?2:4))}" style="width:${w||70}px;text-align:right" ${on}></td>`;
+  return `<td><input type="text" value="${esc(v??'')}" style="width:${w||100}px" ${on}></td>`;
+}
+const fmt2 = n => { const x=+n; if(!isFinite(x)) return n; return Math.abs(x)>=100 ? Math.round(x).toLocaleString('en-GB') : (+x.toFixed(3)).toLocaleString('en-GB'); };
+function vRecords(){
+  const tabs = REC_TABS.filter(t=>!t.costing || ME?.role!=='viewer' || MODE==='local');
+  if(!tabs.find(t=>t.key===REC.tab)) REC.tab=tabs[0].key;
+  const t=recTab(REC.tab); const all=recShown(t); const per=150; const pages=Math.max(1,Math.ceil(all.length/per)); REC.page=Math.min(REC.page,pages-1);
+  const rows=all.slice(REC.page*per, REC.page*per+per);
+  const styles=[...new Set(recRows(t).map(r=>clean(r.style)).filter(Boolean))].sort();
+  const cols=t.cols.filter(c=>!(c[4]==='price' && ME?.role==='viewer'));
+  const sum = k => all.reduce((s,r)=>s+(+r[k]||0),0);
+  const sumCols = ['bookingQty','cartons','inQty','issueQty','inHand','booking','greige','yarnQty','total','garmentQty','qty','cost'];
+  return `<h2>Bookings & store</h2><p class="sub">Started from your Excel files; from now on change everything here. Lines you change are marked <span class="chip blue">edited</span> and are never overwritten by a later Excel import.</p>
+  <div class="tabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${tabs.map(x=>`<button class="btn ${x.key===REC.tab?'primary':''}" onclick="REC.tab='${x.key}';REC.page=0;REC.style='';render()">${esc(x.name)} <span class="small" style="opacity:.75">${recRows(x).length}</span></button>`).join('')}</div>
+  <p class="small muted" style="margin:0 0 8px">${esc(t.hint)}</p>
+  <div class="row" style="margin-bottom:8px">
+    <input type="search" placeholder="Search this table…" value="${esc(REC.q)}" oninput="REC.q=this.value;REC.page=0;clearTimeout(window._rq);window._rq=setTimeout(()=>{refreshRec()},250)" style="min-width:220px">
+    <select onchange="REC.style=this.value;REC.page=0;render()"><option value="">All styles</option>${styles.map(s=>`<option ${REC.style===s?'selected':''}>${esc(s)}</option>`).join('')}</select>
+    <label class="small"><input type="checkbox" ${REC.edited?'checked':''} onchange="REC.edited=this.checked;REC.page=0;render()"> Only lines changed here</label>
+    ${canEdit()?`<button class="btn primary" onclick="recAdd('${t.key}')">+ Add line</button>`:''}
+    <button class="btn" onclick="recExport('${t.key}')">Export to Excel</button>
+  </div>
+  <div id="recList">${recTable(t, cols, rows, all, pages, sumCols, sum)}</div>`;
+}
+function refreshRec(){ const el=$('#recList'); if(!el){ render(); return; } const t=recTab(REC.tab); const all=recShown(t); const per=150; const pages=Math.max(1,Math.ceil(all.length/per)); REC.page=Math.min(REC.page,pages-1);
+  const cols=t.cols.filter(c=>!(c[4]==='price' && ME?.role==='viewer')); const sum=k=>all.reduce((s,r)=>s+(+r[k]||0),0);
+  el.innerHTML = recTable(t, cols, all.slice(REC.page*per, REC.page*per+per), all, pages, ['bookingQty','cartons','inQty','issueQty','inHand','booking','greige','yarnQty','total','garmentQty','qty','cost'], sum); }
+function recTable(t, cols, rows, all, pages, sumCols, sum){
+  if(!all.length) return `<div class="card empty">${recRows(t).length?'No lines match.':'Nothing here yet. Import your Excel files under <a href="#import" onclick="go(\'import\');return false">Import / export</a>, or add a line.'}</div>`;
+  const orderStyles = new Set(Object.values(DB.orders).map(o=>normStyle(o.style)));
+  return `<p class="small muted">${all.length} lines${pages>1?` · page ${REC.page+1} of ${pages}`:''}${cols.some(c=>sumCols.includes(c[0]))?' · totals: '+cols.filter(c=>sumCols.includes(c[0])).map(c=>`${esc(c[1])} <b>${fmt(sum(c[0]))}</b>`).join(' · '):''}</p>
+  <div class="tablewrap sheet" style="max-height:70vh"><table class="small"><thead><tr><th></th>${cols.map(c=>`<th>${esc(c[1])}</th>`).join('')}<th>From</th></tr></thead><tbody>
+  ${rows.map(r=>{ const known = !r.style || orderStyles.has(normStyle(r.style)) || [...orderStyles].some(s=>styleList(r.style).some(x=>x===s||coreStyle(x)===coreStyle(s)));
+    return `<tr>${canEdit()?`<td><button class="btn danger" style="padding:2px 7px" title="Delete this line" onclick="recDel('${t.key}','${esc(r.id)}')">✕</button></td>`:'<td></td>'}${cols.map(c=>recCell(t,r,c)).join('')}
+    <td class="muted" style="white-space:nowrap">${r._edited?`<span class="chip blue" title="Changed by ${esc(r._by||'')} ${r._at?new Date(r._at).toLocaleString('en-GB'):''}">edited</span> `:''}${known?'':'<span class="chip grey" title="No PO line with this style in Orders">no PO</span> '}${esc(String(r._src||'').split('|').pop())}</td></tr>`; }).join('')}
+  </tbody></table></div>
+  ${pages>1?`<div class="row" style="margin-top:8px"><button class="btn" ${REC.page?'':'disabled'} onclick="REC.page--;refreshRec()">← Previous</button><span class="small">Page ${REC.page+1} / ${pages}</span><button class="btn" ${REC.page<pages-1?'':'disabled'} onclick="REC.page++;refreshRec()">Next →</button></div>`:''}`;
+}
+function recMark(r){ r._edited=1; r._by=ME?.name||''; r._at=new Date().toISOString(); }
+function recSet(tabKey, id, k, type, el){
+  const t=recTab(tabKey); const r=recFind(t,id); if(!r) return;
+  let v=el.value; if(type==='num'){ v = v===''?null:Number(v); if(v!==null && !isFinite(v)) return toast('Not a number'); } if(type==='date') v = v?toISODate(v):'';
+  if(String(r[k]??'')===String(v??'')) return; r[k]=v;
+  if(k==='status' && v==='inhouse' && 'inDate' in r && !r.inDate) r.inDate=todayISO();
+  recMark(r); FABCACHE.clear(); save(); if(type==='st4') refreshRec();
+}
+function recAdd(tabKey){
+  const t=recTab(tabKey); const r={id:'m'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), _src:'Added here', style:REC.style||''};
+  t.cols.forEach(([k,,type])=>{ if(!(k in r)) r[k] = type==='num'?null:type==='st4'?'pending':''; });
+  if(t.key==='fabricBook'){ Object.assign(r,{pos:[], unit:'Kgs', part:'Body', season:'', price:0, piQty:0, invoiceQty:0}); }
+  recMark(r); if(t.kind){ DB[t.kind]=DB[t.kind]||{}; DB[t.kind][r.id]=r; } else { recRows(t); DB[t.blob].unshift(r); }
+  REC.q=''; REC.page=0; REC.edited=false; save(); render(); toast('Line added at the top — fill it in');
+}
+function recDel(tabKey, id){
+  const t=recTab(tabKey); const r=recFind(t,id); if(!r) return;
+  if(!confirm(`Delete this line${r.style?' ('+r.style+')':''}?`)) return;
+  if(t.kind) delete DB[t.kind][id]; else DB[t.blob]=DB[t.blob].filter(x=>x.id!==id);
+  logChange(`${t.name}: line deleted${r.style?' ('+r.style+')':''}`); FABCACHE.clear(); save(); refreshRec();
+}
+function recExport(tabKey){
+  const t=recTab(tabKey); const cols=t.cols.filter(c=>!(c[4]==='price' && ME?.role==='viewer'));
+  const data=[cols.map(c=>c[1])].concat(recShown(t).map(r=>cols.map(([k,,type])=>type==='num'?(r[k]==null||r[k]===''?'':+r[k]):type==='st4'?ST4_LABEL[r[k]]||'':r[k]??'')));
+  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data), t.name.slice(0,30)); XLSX.writeFile(wb, `${t.name} ${todayISO()}.xlsx`);
+}
+// For the order drawer: what the records say about this style / colour
+function recForOrder(o){
+  const same = r => r.style && styleList(r.style).some(s=>s===normStyle(o.style) || (coreStyle(s)===coreStyle(o.style) && coreStyle(s).length>=4));
+  const col = r => !r.colour || colourMatch(r.colour, o.colour) || /all|multi/i.test(r.colour);
+  return { acc:Object.values(DB.accBook||{}).filter(r=>same(r)&&col(r)), inv:Object.values(DB.inventory||{}).filter(r=>same(r)&&(!r.po||r.po===o.po)),
+    ctn:Object.values(DB.cartons||{}).filter(r=>r.po===o.po), lab:Object.values(DB.labels||{}).filter(r=>same(r)&&(!r.po||r.po===o.po)) };
+}
+function recOrderHTML(o){
+  const R=recForOrder(o); const n=R.acc.length+R.inv.length+R.ctn.length+R.lab.length; if(!n) return '';
+  const go2 = (tab,label,c) => c?`<a href="#records" onclick="closeDrawer();REC.tab='${tab}';REC.style='${esc(o.style)}';REC.q='';REC.page=0;go('records');return false">${label} (${c})</a>`:'';
+  const ctn = R.ctn.reduce((s,r)=>s+(+r.cartons||0),0);
+  return `<h3>Bookings & store</h3><p class="small">${[go2('accBook','Accessory bookings',R.acc.length), go2('inventory','Store lines',R.inv.length), go2('cartons','Carton lines',R.ctn.length), go2('labels','Label bookings',R.lab.length)].filter(Boolean).join(' · ')}
+   ${ctn?` · <b>${fmt(ctn)}</b> cartons booked for this PO${R.ctn.find(r=>r.so)?' (S/O '+esc(R.ctn.find(r=>r.so).so)+')':''}`:''}</p>`;
+}
+
+/* ---------- Reading the Excel files ---------- */
+function tightRef(ws){   // some sheets claim 16384 columns; read only the cells that exist
+  let maxR=0,maxC=0; Object.keys(ws).forEach(k=>{ if(k[0]==='!') return; const c=XLSX.utils.decode_cell(k); if(c.r>maxR) maxR=c.r; if(c.c>maxC) maxC=c.c; });
+  ws['!ref'] = XLSX.utils.encode_range({s:{r:0,c:0}, e:{r:maxR, c:Math.min(maxC,80)}}); return ws;
+}
+function wbSheets(wb){ return wb.SheetNames.map((n,i)=>({name:n, hidden:!!(wb.Workbook?.Sheets?.[i]?.Hidden), rows:sheetRows(tightRef(wb.Sheets[n]))})); }
+const T = r => (r||[]).map(clean);
+const numOr = v => { const n=num(v); return n || (clean(v)===''?null:0); };
+const colIdx = (H, ...res) => { for(const re of res){ const i=H.findIndex(h=>re.test(h)); if(i>=0) return i; } return -1; };
+const get = (r,i) => i>=0 ? r[i] : null;
+const qtyUnit = h => { const m=String(h||'').match(/\/\s*([A-Za-z]+)|\(\s*([A-Za-z]+)\s*\)/); const u=m?(m[1]||m[2]):''; return /^(usd|dz|in)$/i.test(u)?'':u; };
+const isSizeLabel = s => /^(age\s*\d+(\s*(y|yrs|years))?|\d+\s*(y|yrs|years)|extra small|small|medium|large|extra large|xs|s|m|l|xl|xxl|2xl|3xl|xxxl)$/i.test(clean(s));
+function itemOfSheet(name){ for(const [re,key,label] of REC_ITEM) if(re.test(name)) return {key,label}; return {key:'x:'+name.trim(), label:name.trim()}; }
+const rid = (...a) => 'x'+hash(a.map(x=>clean(x)).join('|')).slice(1);
+function uniqIds(list){ const seen={}; list.forEach(r=>{ let id=r.id; if(seen[id]){ id=r.id+'-'+(++seen[r.id]); } else seen[id]=1; r.id=id; }); return list; }
+
+// 1) Accessory work orders ("MANAMI FASHIONS LTD / … work order") and booking logs (Sewing thread, Poly, Price ticket)
+function parseAccSheet(sh, file){
+  const out=[]; let meta={}, C=null, H=null, S=null, hRow=-1;
+  sh.rows.forEach((raw,i)=>{
+    const t=T(raw); if(!t.some(Boolean)) return;
+    // header of a block
+    const sCol = t.findIndex(x=>/^style( no| number| name)?\s*#?$/i.test(x));
+    if(sCol>=0 && t.some(x=>/qty|cone|booking|quantity/i.test(x))){
+      H=t; S=T(sh.rows[i+1]); if(S[sCol] && !/^style/i.test(S[sCol])) S=[]; hRow=i;   // the next row is a size sub-header only when its style cell is empty
+      C = { style:sCol, desc:colIdx(H,/style description/i,/^description$/i), gQty:colIdx(H,/garm?e?n?ts? qty pcs/i,/total order qty\/ ?pcs/i,/^garm?e?n?ts? q/i,/^gmt/i),
+        colour:colIdx(H,/^colou?r\s*-?\s*body$/i,/^body colou?r$/i,/^colou?r$/i), itemColour:colIdx(H,/(thread|elastic|draw ?cord|cord|bow|tape|zipper|button|lining|heat seal|elasticeted tape) colou?r/i),
+        type:colIdx(H,/^type$/i,/thread type/i), measure:colIdx(H,/^(?!.*size).*measurement/i), cons:colIdx(H,/^actual (cons|qty)/i,/cons/i), pct:colIdx(H,/booking ?%/i),
+        bookQty:colIdx(H,/^booking qty/i,/^total booking/i,/^required booking qty/i,/^total qty/i,/^booking qty/i), booked:colIdx(H,/^booked qty/i),
+        price:colIdx(H,/^price/i), total:colIdx(H,/total price|total value/i), remarks:colIdx(H,/remark/i), bookDate:colIdx(H,/booking date/i), shipDate:colIdx(H,/shipment date/i),
+        reqDate:colIdx(H,/required date/i), inDate:colIdx(H,/in-?house(d)? date/i), shade:colIdx(H,/shade/i), code:colIdx(H,/product code|poly code|item.?code|line$/i), so:colIdx(H,/^s\/?o$/i),
+        layout:colIdx(H,/layout/i), size:colIdx(H,/^size$/i), stockUse:colIdx(H,/use from stock|^stock$/i) };
+      C.unit = qtyUnit(H[C.bookQty]) || (/cone/i.test(H[C.bookQty])?'Cone':'');
+      C.sizes = []; H.forEach((h,j)=>{ const lab = isSizeLabel(h) ? h : (isSizeLabel(S[j]) ? S[j] : ''); if(lab && j!==C.size) C.sizes.push({j, key:sizeKey(lab.replace(/^extra small$/i,'XS').replace(/^extra large$/i,'XL'))}); });
+      return;
+    }
+    // block meta above a header (TO / DATE / BUYER / TYPE / Require Del Date)
+    t.forEach((x,j)=>{
+      const nxt = () => { for(let k=j+1;k<raw.length;k++){ const v=raw[k]; if(clean(v)!=='') return v; } return ''; };
+      if(/^to$/i.test(x)) meta.to=clean(nxt()); else if(/^date$/i.test(x)) meta.date=toISODate(nxt()); else if(/^buyer$/i.test(x)) meta.buyer=clean(nxt());
+      else if(/^(type|subject|elastic|elasticeted tape)$/i.test(x)) meta.type=clean(nxt());
+      else if(/require del date/i.test(x)){ const inl=x.split(':')[1]; meta.req = toISODate(clean(inl)) || toISODate(nxt()); }
+    });
+    if(/^(to|date)$/i.test(t[0]||'') && C && i>hRow+1) C=null;   // a new work order starts
+    if(!C) return;
+    if(/^(total|terms|note)/i.test(t[0]) || /^total$/i.test(t[C.style]||'')) return;
+    const style=t[C.style]; if(!style || /^style/i.test(style)) return;
+    const bq=num(get(raw,C.bookQty)), gq=num(get(raw,C.gQty));
+    if(!(bq||gq) && !/^[A-Z]{2,5}\s?\d{2}/i.test(style)) return;
+    const item=itemOfSheet(sh.name);
+    const bdRaw=get(raw,C.bookDate), bdText=clean(bdRaw), rem=clean(get(raw,C.remarks)), inD=toISODate(get(raw,C.inDate));
+    let status='booked'; if(/pend|need to place|not/i.test(bdText)) status='pending'; else if(/stock/i.test(rem)) status='stock'; if(inD) status='inhouse';
+    const sizes={}; C.sizes.forEach(s=>{ const v=num(raw[s.j]); if(v) sizes[s.key]=(sizes[s.key]||0)+v; });
+    const r = { item:item.key, itemName:item.label, sheet:sh.name, supplier:meta.to||'', buyer:meta.buyer||'', style, desc:clean(get(raw,C.desc)),
+      colour:clean(get(raw,C.colour)), itemColour:[clean(get(raw,C.itemColour)), clean(get(raw,C.shade)), clean(get(raw,C.code))].filter(Boolean).join(' · '),
+      type:[clean(get(raw,C.type)), clean(get(raw,C.measure)), C.size>=0?clean(get(raw,C.size)):'', meta.type&&!C.type?'':''].filter(Boolean).join(' · ') || meta.type || '',
+      measure:clean(get(raw,C.measure)), cons:clean(get(raw,C.cons)), pct:numOr(get(raw,C.pct)), garmentQty:gq||null, bookingQty:bq?Math.round(bq*100)/100:null, unit:C.unit,
+      price:numOr(get(raw,C.price)), total:numOr(get(raw,C.total)), bookingDate:toISODate(bdRaw)||meta.date||'', reqDate:toISODate(get(raw,C.reqDate))||meta.req||'',
+      inDate:inD, so:clean(get(raw,C.so)), layout:toISODate(get(raw,C.layout))||'', status,
+      sizes, sizesText:Object.entries(sizes).map(([k,v])=>`${k}: ${Math.round(v)}`).join(', '), remarks:[rem, bdText&&!toISODate(bdRaw)&&!/pend|need/i.test(bdText)?bdText:'', /pend|need/i.test(bdText)?bdText:''].filter(Boolean).join(' · ') };
+    if(C.shipDate>=0 && toISODate(get(raw,C.shipDate))) r.remarks = [r.remarks, 'Shipment '+showDate(toISODate(get(raw,C.shipDate)))].filter(Boolean).join(' · ');
+    if(C.stockUse>=0 && num(get(raw,C.stockUse))) r.remarks=[r.remarks,'From stock: '+fmt(num(get(raw,C.stockUse)))].filter(Boolean).join(' · ');
+    r.id = rid('acc', sh.name, style, r.colour, r.itemColour, r.type, r.bookingDate, r.garmentQty, r.bookingQty, r.so, i); r._src = file+'|'+sh.name;
+    out.push(r);
+  });
+  return out;
+}
+// 2) Inventory report: one sheet per style ("IN-HOUSED & ISSUE REPORT") + SUMMARY sheet
+function parseInventorySheet(sh, file){
+  const out=[]; let h=-1, style='', orderQty=0;
+  for(let i=0;i<Math.min(12,sh.rows.length);i++){ const t=T(sh.rows[i]);
+    const si=t.findIndex(x=>/^style( no)?$/i.test(x)); if(si>=0 && /^buyer$/i.test(t[0]||'')){ style=t.slice(si+1).find(Boolean)||''; const oq=t.findIndex(x=>/order qty/i.test(x)); if(oq>=0) orderQty=num(t.slice(oq+1).find(Boolean)); }
+    if(t.some(x=>/total in-?house|recv qty/i.test(x)) && t.some(x=>/^item/i.test(x))){ h=i; break; } }
+  if(h<0) return out;
+  const H=T(sh.rows[h]); const summary=/recv qty/i.test(H.join('|'));
+  // the style cell sometimes has a typo (e.g. last season's code); the sheet name is the style then
+  const sn=normStyle(sh.name).replace(/-/g,''); if(!summary){ const cs=normStyle(style); style = (cs===sn || !/^[A-Z]{2,5}\d{2}[A-Z]{2,4}\d{2}/.test(sn)) ? cs : (cs && cs.slice(-5)===sn.slice(-5) && /^[A-Z]{2,5}\d{2}/.test(cs) && cs.slice(0,5)!==sn.slice(0,5) ? sn : (cs||sn)); }
+  const dates=H.map((x,i)=>/^date/i.test(x)?i:-1).filter(i=>i>=0), challans=H.map((x,i)=>/challan/i.test(x)?i:-1).filter(i=>i>=0);
+  const C = { item:colIdx(H,/^item/i), style:colIdx(H,/^style no/i), colour:colIdx(H,/^colou?r/i), size:colIdx(H,/^size/i), gQty:colIdx(H,/garments qty|gmt q/i,/^$/),
+    bookQty:colIdx(H,/total booking qty/i,/^booking qty/i), supplier:colIdx(H,/^suppl/i), inDate:colIdx(H,/in-?house date/i), challan:challans[0]??-1,
+    inQty:colIdx(H,/total in-?house$/i,/recv qty/i), balance:colIdx(H,/in-?house balance/i), issueRef:colIdx(H,/date ?\/ ?c\.?l/i), issueQty:colIdx(H,/total issue qty/i,/issue +qty/i),
+    inHand:colIdx(H,/in-?hand/i,/stock qty/i), remarks:colIdx(H,/remark/i) };
+  if(summary){ C.inDate=dates[0]??-1; C.issueRef=dates[1]??-1; C.issueChallan=challans[1]??-1; }
+  if(C.gQty<0 && !summary) C.gQty = C.size+1;   // the column after Size has no header ("GARMENTS QTY")
+  let last={};
+  for(let i=h+1;i<sh.rows.length;i++){
+    const raw=sh.rows[i]; const t=T(raw); if(!t.some(Boolean)) continue;
+    if(summary && t.filter(Boolean).length===1 && /item/i.test(t.find(Boolean))) continue;   // "FINISHING ITEM" heading
+    const itemTxt = t[C.item]; const newItem = !!itemTxt;
+    if(newItem) last = {item:itemTxt, colour:'', supplier:'', style: summary ? '' : style};
+    if(summary && t[C.style]) last.style = t[C.style];
+    if(t[C.colour]) last.colour=t[C.colour]; if(t[C.supplier]) last.supplier=t[C.supplier];
+    if(!last.item) continue;
+    const bq=num(get(raw,C.bookQty)), iq=num(get(raw,C.inQty)), gq=num(get(raw,C.gQty)), isq=num(get(raw,C.issueQty));
+    if(!bq && !iq && !gq && !isq && !t[C.size]) continue;
+    if(!bq && !iq && !isq && !summary && !clean(get(raw,C.inDate))) continue;
+    const po=(last.item.match(/\b([A-Z]\d{7})\b/)||[])[1]||'';
+    const r = { style: summary ? (last.style||'') : style, item: clean(last.item.replace(/\bPO\s*-?\s*[A-Z]\d{7}\b/i,'')), po, colour:last.colour, size:t[C.size]||'',
+      garmentQty:gq||null, bookingQty:bq?Math.round(bq*100)/100:null, supplier:last.supplier, inDates:clean(get(raw,C.inDate)), challan:clean(get(raw,C.challan)),
+      inQty:iq||null, balance:numOr(get(raw,C.balance)), issueRef:[clean(get(raw,C.issueRef)), C.issueChallan>=0?clean(get(raw,C.issueChallan)):''].filter(Boolean).join(' / '),
+      issueQty:isq||null, inHand:numOr(get(raw,C.inHand)), remarks:clean(get(raw,C.remarks)), orderQty };
+    if(summary && r.style==='' ) r.style='GENERAL';
+    r.id = rid('inv', sh.name, r.style, r.item, po, r.colour, r.size, i); r._src=file+'|'+sh.name; out.push(r);
+  }
+  return out;
+}
+// 3) Carton work order
+function parseCartonSheet(sh, file){
+  const out=[]; let h=-1; for(let i=0;i<6;i++){ const t=T(sh.rows[i]).join('|'); if(/carton booking quantity/i.test(t)){ h=i; break; } } if(h<0) return out;
+  const H=T(sh.rows[h]); const C = { so:colIdx(H,/^so$/i), date:colIdx(H,/booking date/i), item:colIdx(H,/item_?code/i), style:colIdx(H,/^style/i), desc:colIdx(H,/^description$/i),
+    po:colIdx(H,/order_?no/i), ff:colIdx(H,/ff date/i), colour:colIdx(H,/^colou?r/i), line:colIdx(H,/line_?code/i), pack:colIdx(H,/pack id/i), size:colIdx(H,/^size$/i),
+    gq:colIdx(H,/garments quantity/i), per:colIdx(H,/per carton/i), ctn:colIdx(H,/carton booking quantity/i), meas:colIdx(H,/measurement/i), sup:colIdx(H,/supplier name/i), supc:colIdx(H,/supplier code/i), rem:colIdx(H,/remarks/i) };
+  for(let i=h+1;i<sh.rows.length;i++){ const raw=sh.rows[i]; const t=T(raw); const po=t[C.po]; if(!/^[A-Z]\d{6,}/.test(po||'')) continue;
+    const r = { so:t[C.so]||'', bookingDate:toISODate(raw[C.date]), itemCode:t[C.item], style:t[C.style], desc:t[C.desc], po, ff:toISODate(raw[C.ff]), colour:t[C.colour],
+      lineCode:t[C.line], packId:t[C.pack], size:t[C.size], garmentQty:num(raw[C.gq])||null, perCarton:num(raw[C.per])||null, cartons:num(raw[C.ctn])||null,
+      measure:t[C.meas], supplier:t[C.sup], supplierCode:t[C.supc], remarks:t[C.rem] };
+    r.id=rid('ctn', po, r.lineCode, r.packId, r.size, r.itemCode, r.colour); r._src=file+'|'+sh.name; out.push(r); }
+  return uniqIds(out);
+}
+// 4) Stock accessories
+function parseStockSheet(sh, file){
+  const out=[]; let h=-1; for(let i=0;i<8;i++){ const t=T(sh.rows[i]); if(t.some(x=>/^item$/i.test(x)) && t.some(x=>/style/i.test(x))){ h=i; break; } } if(h<0) return out;
+  const H=T(sh.rows[h]); const C={item:colIdx(H,/^item$/i), style:colIdx(H,/style/i), colour:colIdx(H,/colou?r/i), code:colIdx(H,/sead|shade|code/i), size:colIdx(H,/size/i), qty:colIdx(H,/^qty/i)};
+  let item='';
+  for(let i=h+1;i<sh.rows.length;i++){ const raw=sh.rows[i]; const t=T(raw); if(!t.some(Boolean)) continue; if(t[C.item]) item=t[C.item];
+    const q=t[C.qty]||''; if(!q && !t[C.style]) continue; const m=q.match(/^([\d.,]+)\s*(.*)$/);
+    const r={item, style:t[C.style], colour:t[C.colour], code:t[C.code], size:t[C.size], qty:m?num(m[1]):null, unit:m?clean(m[2]):q, remarks:t.slice(C.qty+1).filter(Boolean).join(' · ')};
+    r.id=rid('stk', item, r.style, r.colour, r.code, r.size, r.qty, i); r._src=file+'|'+sh.name; out.push(r); }
+  return out;
+}
+// 5) Local bulk fabric booking (blocks: Buyer / Season / Type = lot / Booking date / Required date, then style lines)
+function parseFabricBlocks(sh, file){
+  const blocks=[]; let cur=null, H=null;
+  sh.rows.forEach((raw,i)=>{ const t=T(raw); if(!t.some(Boolean)) return;
+    if(/bulk fabric booking/i.test(t.join(' '))){ cur={lines:[], meta:{}, start:i}; blocks.push(cur); H=null; return; }
+    if(!cur) return; const lab=(t[0]||'').toLowerCase(); const val=t.slice(1).find(Boolean)||'';
+    if(lab==='buyer') cur.meta.buyer=val; if(lab==='season'){ cur.meta.season=val; const rv=t.findIndex(x=>/^revised$/i.test(x)); if(rv>=0) cur.meta.rev=num(t.slice(rv+1).find(Boolean))||1; }
+    if(lab==='type') cur.meta.lot=val; if(lab==='booking date') cur.meta.date=toISODate(raw.slice(1).find(v=>clean(v)!=='')); if(lab==='required date') cur.meta.req=toISODate(raw.slice(1).find(v=>clean(v)!==''));
+    if(/^style name$/i.test(t[0])){ H=t; return; }
+    if(!H || /^(total|note)/i.test(t[0])) { if(/^total/i.test(t[0])) H=null; return; }
+    cur.lines.push(raw);
+  });
+  // a "Revised" block of the same lot replaces the earlier one
+  const best={}; blocks.forEach((b,i)=>{ const k=(b.meta.lot||'')+'|'+(b.meta.season||''); if(!best[k] || (b.meta.rev||0)>=(best[k].meta.rev||0)) best[k]=b; });
+  const out=[];
+  Object.values(best).forEach(b=>{ let last={};
+    b.lines.forEach((raw,j)=>{ const t=T(raw); if(t[0]){ last={style:t[0], desc:t[1], unit:num(raw[2]), pcs:num(raw[3])}; }
+      const fin=num(raw[12]); if(!last.style || !fin) return;
+      const r={ sheet:sh.name, season:b.meta.season||'', lot:b.meta.lot||'', style:last.style, desc:last.desc, pos:[], colour:t[5], part:t[4]||'Body', fabrication:t[7],
+        width:[t[8], t[9]?t[9]+'"':''].filter(Boolean).join(' '), garmentQty:last.pcs||null, cons:num(raw[10]), cutPct:num(raw[11]), booking:Math.round(fin*100)/100, unit:'Kgs',
+        wastePct:num(raw[13]), greige:Math.round(num(raw[14])*100)/100, yarn:[raw[15],raw[16]].filter(v=>num(v)).map(v=>fmt(num(v))+' kg').join(' + '), supplier:'Local (knitting & dyeing)', price:0,
+        piNo:'', piQty:0, invoiceQty:0, invoiceNo:'', lc:'', bookDate:b.meta.date||'', reqDate:b.meta.req||'', etd:'', eta:'', inDate:'', remarks:[t[17], b.meta.rev?'Revised '+b.meta.rev:''].filter(Boolean).join(' · ') };
+      r.id=rid('fab', sh.name, r.lot, r.style, r.colour, r.part, j); r._src=file+'|'+sh.name; out.push(r); });
+  });
+  return out;
+}
+// 6) Yarn PI
+function parseYarnPI(sh, file){
+  const out=[]; let H=null, last={};
+  sh.rows.forEach((raw,i)=>{ const t=T(raw); if(!t.some(Boolean)) return;
+    if(t.some(x=>/yarn requirement/i.test(x)) && t.some(x=>/^style$/i.test(x))){ H=t; last={}; return; } if(!H) return;
+    const c=re=>colIdx(H,re); const st=t[c(/^style$/i)]; if(!st || /^total/i.test(t[0])) return; if(t[c(/^supplier$/i)]) last.sup=t[c(/^supplier$/i)];
+    const r={ style:st, qtyUnit:num(raw[c(/qty\/unit/i)])||null, qtyPcs:num(raw[c(/qty\/pcs/i)])||null, fabrication:t[c(/fabrication/i)]||'', yarnType:t[c(/yarn type/i)]||'', count:t[c(/^count$/i)]||'',
+      yarnQty:Math.round(num(raw[c(/yarn requirement/i)])*100)/100||null, price:numOr(raw[c(/unit price/i)]), total:numOr(raw[c(/total value/i)]), supplier:last.sup||'', pi:t[c(/^pi$/i)]||'',
+      piDate:toISODate(raw[c(/pi date/i)]), lc:t[c(/lc no/i)]||'', lcDate:toISODate(raw[c(/lc date/i)]), etd:toISODate(raw[c(/^etd$/i)]), eta:toISODate(raw[c(/^eta$/i)]), remarks:t[c(/remarks/i)]||'' };
+    r.id=rid('yarn', st, r.pi, r.yarnQty, i); r._src=file+'|'+sh.name; out.push(r); });
+  return out;
+}
+// 7) Fabric details (TNA workbook) and 8) Carton size (TNA workbook)
+function parseFabricDetails(sh, file){
+  const out=[]; const h=sh.rows.findIndex(r=>{ const t=T(r); return t.some(x=>/^fabrication$/i.test(x)) && t.some(x=>/booking consumption/i.test(x)); }); if(h<0) return out;
+  const H=T(sh.rows[h]); const c=re=>colIdx(H,re);
+  for(let i=h+1;i<sh.rows.length;i++){ const raw=sh.rows[i]; const t=T(raw); if(!t[c(/^style$/i)]) continue;
+    const r={style:t[c(/^style$/i)], desc:t[c(/description/i)], part:t[c(/^part$/i)], fabrication:t[c(/^fabrication$/i)], colour:t[c(/colou?r/i)], width:t[c(/width/i)],
+      cons:num(raw[c(/actual consumption/i)])||null, bookCons:num(raw[c(/booking consumption/i)])||null, waste:numOr(raw[c(/wastage/i)]), price:numOr(raw[c(/unit price/i)]), unit:t[c(/^units?$/i)]};
+    r.id=rid('fd', r.style, r.part, r.fabrication, r.colour, i); r._src=file+'|'+sh.name; out.push(r); }
+  return out;
+}
+function parseCartonSizes(sh, file){
+  const out=[]; const H=T(sh.rows[0]); if(!(/^style$/i.test(H[0]) && /^l$/i.test(H[1]) && /^w$/i.test(H[2]))) return out;
+  for(let i=1;i<sh.rows.length;i++){ const raw=sh.rows[i]; const t=T(raw); if(!t[0] || !num(raw[1])) continue;
+    const r={style:t[0], l:num(raw[1]), w:num(raw[2]), h:num(raw[3]), perCarton:num(raw[4])||null, sizeRange:t[5]||'', remarks:''}; r.id=rid('cs', r.style, r.sizeRange, r.l, r.w, r.h, i); r._src=file+'|'+sh.name; out.push(r); }
+  return out;
+}
+// 9) Label bookings (Order Summary workbook: Care label, Price ticket, Inner label)
+function parseLabelSheet(sh, file){
+  const out=[]; const h=sh.rows.findIndex((r,i)=>i<6 && (()=>{ const t=T(r); return t.some(x=>/^order no$|^booking bo$/i.test(x)) && t.some(x=>/required/i.test(x)); })()); if(h<0) return out;
+  const H=T(sh.rows[h]); const c=re=>colIdx(H,re); const type = /care/i.test(sh.name)?'Care label':/inner/i.test(sh.name)?'Inner label':'';
+  for(let i=h+1;i<sh.rows.length;i++){ const raw=sh.rows[i]; const t=T(raw); const st=t[c(/^style/i)]; if(!st) continue;
+    const remRaw = raw[c(/remark/i)];
+    const r={ type: type || t[c(/^item$/i)] || sh.name, style:st, po:t[c(/purchase order/i)]||'', ff:toISODate(raw[c(/ff date/i)]), colour:t[c(/^colou?r$/i)]||'',
+      garmentQty:num(raw[c(/garments qty/i)])||null, orderQty:num(raw[c(/^order qty/i)])||null, bookingNo:t[c(/^order no$|^booking bo$/i)]||'', bookingDate:toISODate(raw[c(/booking date/i)]),
+      layout:toISODate(raw[c(/layout/i)]), reqDate:toISODate(raw[c(/required/i)]), inDate:'', remarks: toISODate(remRaw) && type==='Inner label' ? 'Delivered '+showDate(toISODate(remRaw)) : clean(remRaw) };
+    if(type==='Inner label' && toISODate(remRaw)) r.inDate=toISODate(remRaw);
+    r.id=rid('lab', sh.name, st, r.po, r.colour, r.bookingNo, r.type); r._src=file+'|'+sh.name; out.push(r); }
+  return uniqIds(out);
+}
+// 10) Costing / budget sheets ("COST BREAKDOWN SHEET")
+function parseCostSheet(sh, file){
+  const rows=sh.rows; if(!rows.slice(0,6).some(r=>/cost breakdown/i.test(T(r).join(' ')))) return null;
+  const find = re => { for(const r of rows){ const t=T(r); const j=t.findIndex(x=>re.test(x)); if(j>=0){ for(let k=j+1;k<r.length;k++) if(clean(r[k])!=='') return r[k]; } } return ''; };
+  const style=clean(find(/^style ref/i)); const qtyRow=rows.find(r=>/^order qnty/i.test(clean(r[0])));
+  const S={ style, item:clean(find(/^dept/i)), colour:clean(find(/^colorway/i)), buyer:clean(find(/^buyer/i)), costDate:toISODate(find(/^pe-costing date/i)),
+    orderQty:num(find(/^order qnty/i)), unitName:qtyRow?clean(qtyRow[2]):'', fob:num(find(/^fob price/i)), revenue:num(find(/^revenue/i)), remarks:'' };
+  const ppp=num(find(/number of pcs per pack/i)); S.pcs = num(rows.find(r=>/number of pcs per pack/i.test(clean(r[0])))?.[7]) || (ppp?S.orderQty*ppp:S.orderQty);
+  const lines=[]; let sec='';
+  const tot = {}; rows.forEach((raw,i)=>{ const t=T(raw); const a=t[0]||''; if(!a) return;
+    if(/^description - fabric/i.test(a)){ sec='Fabric'; return; } if(/^accessories - description/i.test(a)){ sec='Accessories'; return; }
+    const cost=num(raw[7]);
+    if(/^total fabric cost/i.test(a)) tot.fabricCost=cost; else if(/^total trims/i.test(a)){ tot.accCost=cost; sec=''; } else if(/^total embellishment/i.test(a)) tot.embCost=cost;
+    else if(/^finance\/commercial/i.test(a)) tot.commCost=cost; else if(/^testing cost/i.test(a)) tot.testCost=cost; else if(/^grand total/i.test(a)) tot.totalCost=cost;
+    else if(/^total cm/i.test(a)) tot.cm=cost; else if(/^net earnings/i.test(a)) tot.net=cost; else if(/^factory cm/i.test(a)) tot.cmDz=num(raw[7]);
+    else if(/^cpm/i.test(a)){ const nx=rows[i+1]||[]; tot.smv=num(nx[1]); }
+    if(/^total|^grand|^sub/i.test(a)) return;
+    if(sec==='Fabric' && (num(raw[3])||num(raw[7])||num(raw[6]))) lines.push({section:/knitting/i.test(a)?'Knitting':/dyeing|aop/i.test(a)?'Dyeing':'Fabric/yarn', desc:a, supplier:t[1], spec:t[2], unitPrice:num(raw[3])||null, cons:num(raw[4])||null, waste:numOr(raw[5]), qty:num(raw[6])||null, cost:num(raw[7])||0});
+    else if(sec==='Accessories' && (num(raw[2])||num(raw[7]))) lines.push({section:'Accessories', desc:a, supplier:t[1], spec:t[3]?('per '+t[3]):'', unitPrice:num(raw[2])||null, cons:num(raw[4])||null, waste:numOr(raw[5]), qty:num(raw[6])||null, cost:num(raw[7])||0});
+    else if(/print|embroid|commercial & def|testing & insp/i.test(a) && num(raw[7])) lines.push({section:'Other', desc:a, supplier:'', spec:'', unitPrice:num(raw[2])||null, cons:null, waste:null, qty:num(raw[1])||null, cost:num(raw[7])});
+  });
+  Object.assign(S, tot); S.id=rid('bud', style); S._src=file+'|'+sh.name;
+  lines.forEach((l,i)=>{ l.style=style; l.id=rid('bl', style, l.section, l.desc, i); l._src=S._src; });
+  return {summary:S, lines};
+}
+
+// Read one workbook and sort every sheet into the right table
+function parseBookingWorkbook(wb, file){
+  const res = {file, data:{}, used:[], skipped:[], buyers:new Set()}; const taken=new Set();
+  // Order Summary and TNA workbooks are read by their own importers
+  try{ const os=parseOrderSummary(wb); if(os.orders.length){ res.orders=os; res.used.push(`${os.sheet} → Orders (${os.orders.length} PO lines)`); taken.add(os.sheet); } }catch(e){}
+  if(wb.SheetNames.some(s=>s.trim().toLowerCase()==='tna') && wb.SheetNames.some(s=>s.trim().toLowerCase()==='test')){ const tna=parseTNA(wb); res.tna=tna;
+    res.used.push(`TNA / Test / Ex-factory → Samples, tests, inspections (${tna.subs.length} / ${tna.tests.length} / ${tna.inspections.length})`);
+    wb.SheetNames.filter(s=>/^(tna|test|ex-factory)$/i.test(s.trim())).forEach(s=>taken.add(s)); }
+  const add=(k,list,sheet)=>{ if(!list||!list.length) return false; (res.data[k]=res.data[k]||[]).push(...list); res.used.push(`${sheet} → ${recTab(k)?.name||k} (${list.length})`); return true; };
+  wbSheets(wb).forEach(sh=>{
+    if(taken.has(sh.name)) return;
+    if(sh.hidden){ res.skipped.push(sh.name+' (hidden)'); return; }
+    if(/booking web/i.test(sh.name)){ res.skipped.push(sh.name+' (passwords — not imported)'); return; }
+    const head = sh.rows.slice(0,12).map(r=>T(r).join('|')).join('\n');
+    (head.match(/\b(MATALAN|SUNCITY|CARMELA)\b/gi)||[]).forEach(b=>res.buyers.add(b.toUpperCase()));
+    let ok=false;
+    if(/cost breakdown/i.test(head)){ const c=parseCostSheet(sh, file); if(c){ ok=add('budgets',[c.summary],sh.name); add('budgetLines',c.lines,sh.name); } }
+    else if(/in-?housed & issue report|recv qty/i.test(head) || (/total in-?house/i.test(head))) ok=add('inventory', parseInventorySheet(sh, file), sh.name);
+    else if(/carton booking quantity/i.test(head)) ok=add('cartons', parseCartonSheet(sh, file), sh.name);
+    else if(/stock accessories/i.test(head)) ok=add('accStock', parseStockSheet(sh, file), sh.name);
+    else if(/bulk fabric booking/i.test(head)) ok=add('fabricBook', parseFabricBlocks(sh, file), sh.name);
+    else if(/yarn requirement/i.test(head) && /\|pi\|/i.test(head)) ok=add('yarnPI', parseYarnPI(sh, file), sh.name);
+    else if(/booking consumption/i.test(head) && /fabrication/i.test(head)) ok=add('fabricDetails', parseFabricDetails(sh, file), sh.name);
+    else if(/^style\|l\|w\|h\|/i.test(T(sh.rows[0]).join('|'))) ok=add('cartonSizes', parseCartonSizes(sh, file), sh.name);
+    else if(/(order no|booking bo)/i.test(head) && /required/i.test(head) && !/purchase order number\|actual ff date\|line code/i.test(head)) ok=add('labels', parseLabelSheet(sh, file), sh.name);
+    else if(!REC_SKIP_SHEETS.test(sh.name.trim()) && sh.rows.slice(0,25).some(r=>T(r).some(x=>/^style( no| number| name)?\s*#?$/i.test(x)))) ok=add('accBook', parseAccSheet(sh, file), sh.name);
+    if(!ok) res.skipped.push(sh.name);
+  });
+  res.buyers=[...res.buyers];
+  return res;
+}
+const curBuyerName = () => MODE==='online' ? ((BUYERS.find(b=>b.id===BUYER)||{}).name||'') : '';
+async function readBookingFiles(files){
+  if(!files.length) return; showLoading('Reading '+files.length+' file(s)…');
+  try{
+    const results=[];
+    for(const f of files){ document.getElementById('loadingMsg').textContent='Reading '+f.name+'…'; await new Promise(r=>setTimeout(r,20));
+      try{ const r=parseBookingWorkbook(await readWB(f), f.name); const cb=curBuyerName().toUpperCase();
+        r.otherBuyer = cb && r.buyers.length && !r.buyers.some(b=>cb.includes(b)||b.includes(cb)) ? r.buyers.join(', ') : '';
+        r.include = !r.otherBuyer; results.push(r); }
+      catch(e){ results.push({file:f.name, error:e.message, data:{}, used:[], skipped:[], include:false}); } }
+    PENDING={kind:'records', title:files.length+' Excel file(s)', results}; render();
+  } finally{ hideLoading(); }
+}
+function recPreviewHTML(P){
+  const tot={}; P.results.filter(r=>r.include).forEach(r=>Object.entries(r.data).forEach(([k,l])=>tot[k]=(tot[k]||0)+l.length));
+  return `<div class="card" style="margin-top:16px;border-color:var(--accent)"><h3>Preview: ${esc(P.title)}</h3>
+  <p class="small">Lines you already changed on the site are kept. Other lines from the same sheet are replaced with the file's values.</p>
+  ${P.results.map((r,i)=>`<div class="card" style="margin:8px 0;padding:10px 12px${r.otherBuyer?';border-color:var(--amber)':''}">
+    <label style="font-weight:600"><input type="checkbox" ${r.include?'checked':''} ${r.error?'disabled':''} onchange="PENDING.results[${i}].include=this.checked;render()"> ${esc(r.file)}</label>
+    ${r.error?`<p class="small" style="color:var(--red)">Could not read: ${esc(r.error)}</p>`:''}
+    ${r.otherBuyer?`<p class="small" style="color:#9a6700">This file is for buyer <b>${esc(r.otherBuyer)}</b>, but <b>${esc(curBuyerName())}</b> is open. Open that buyer at the top of the menu and import it there${ME?.role==='owner'?' (add the buyer under Settings → Buyers if needed)':''}.</p>`:''}
+    ${r.used.length?`<p class="small" style="margin:4px 0">${r.used.map(esc).join('<br>')}</p>`:''}
+    ${r.skipped.length?`<p class="small muted" style="margin:4px 0">Not used: ${r.skipped.map(esc).join(', ')}</p>`:''}</div>`).join('')}
+  <p>Will save: ${Object.entries(tot).map(([k,n])=>`<b>${fmt(n)}</b> ${esc(recTab(k)?.name||k)}`).join(' · ')||'nothing selected'}${P.results.some(r=>r.include&&r.orders)?` · <b>${P.results.filter(r=>r.include&&r.orders).reduce((s,r)=>s+r.orders.orders.length,0)}</b> PO lines`:''}</p>
+  <div class="row"><button class="btn primary" onclick="commitRecords()">Save to dashboard</button><button class="btn" onclick="PENDING=null;render()">Cancel</button></div></div>`;
+}
+function mergeRecs(key, list){
+  const t=recTab(key); const srcs=new Set(list.map(r=>r._src)); const ids=new Set(list.map(r=>r.id)); let added=0, updated=0, kept=0, removed=0;
+  if(t.kind){ const M = DB[t.kind] = DB[t.kind]||{};
+    Object.entries(M).forEach(([id,r])=>{ if(srcs.has(r._src) && !r._edited && !ids.has(id)){ delete M[id]; removed++; } });
+    list.forEach(r=>{ const ex=M[r.id]; if(ex && ex._edited){ kept++; return; } if(ex) updated++; else added++; M[r.id]=r; });
+  } else { let L = recRows(t);
+    const before=L.length; L = L.filter(r=>!(srcs.has(r._src) && !r._edited && !ids.has(r.id))); removed=before-L.length;
+    const byId=new Map(L.map((r,i)=>[r.id,i]));
+    list.forEach(r=>{ if(byId.has(r.id)){ const ex=L[byId.get(r.id)]; if(ex._edited){ kept++; return; } L[byId.get(r.id)]=r; updated++; } else { L.push(r); added++; } });
+    DB[t.blob]=L; }
+  return {added, updated, kept, removed};
+}
+function commitRecords(){
+  const P=PENDING; if(!P) return; const msg=[];
+  P.results.filter(r=>r.include).forEach(r=>{
+    if(r.orders){ const m=mergeOrders(r.orders.orders,'Order Summary'); msg.push(`${m.added+m.updated} PO lines`); }
+    if(r.tna){ const m=mergeTNA(r.tna); msg.push(`${m.s} samples, ${m.t} tests`); }
+    Object.entries(r.data).forEach(([k,list])=>{ const m=mergeRecs(k,list); msg.push(`${recTab(k).name}: ${m.added} new, ${m.updated} updated${m.kept?`, ${m.kept} kept (edited here)`:''}${m.removed?`, ${m.removed} removed`:''}`); });
+  });
+  DB.fabricMeta=DB.fabricMeta||{}; FABCACHE.clear();
+  logChange('Excel import: '+msg.join(' · ')); PENDING=null; save(); render(); toast('Saved. Open "Bookings & store" to check and edit.');
 }
 
 document.addEventListener('keydown',e=>{ if(e.key==='Escape' && CUR) closeDrawer(); });
